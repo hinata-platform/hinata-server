@@ -81,17 +81,4 @@ class DataCipherTest {
 				.hasMessageNotContaining("not*base64")
 				.hasNoCause();
 	}
-
-	@Test
-	void theConverter_encryptsOnlyWithAKey_andReadsPlaintextAsItIs() {
-		EncryptedStringConverter with = new EncryptedStringConverter(new DataCipher(KEY), "user.totpSecret");
-		EncryptedStringConverter without = new EncryptedStringConverter(new DataCipher(""), "user.totpSecret");
-
-		Object written = with.write("JBSWY3DPEHPK3PXP", null);
-		assertThat((String) written).startsWith("v1:");
-		assertThat(with.read(written, null)).isEqualTo("JBSWY3DPEHPK3PXP");
-		assertThat(with.read("old-plaintext", null)).isEqualTo("old-plaintext");
-		assertThat(without.write("JBSWY3DPEHPK3PXP", null)).isEqualTo("JBSWY3DPEHPK3PXP");
-		assertThatThrownBy(() -> without.read(written, null)).isInstanceOf(IllegalStateException.class);
-	}
 }

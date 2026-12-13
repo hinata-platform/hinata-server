@@ -1,5 +1,6 @@
 package com.ahmadre.hinata.setup;
 
+import com.ahmadre.openfle.mongodb.EncryptedField;
 import com.ahmadre.hinata.common.ApprovalPeriodConsistent;
 import com.ahmadre.hinata.common.HttpsUrl;
 import com.ahmadre.hinata.common.TimePolicy;
@@ -267,6 +268,7 @@ public class ServerSettings {
 		private boolean starttls = true;
 		private String username;
 		@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+		@EncryptedField("settings.smtp.password")
 		private String password;
 		private String fromAddress = "hinata@localhost";
 		/**
@@ -307,6 +309,7 @@ public class ServerSettings {
 		private String issuerUri;
 		private String clientId;
 		@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+		@EncryptedField("settings.oidc.clientSecret")
 		private String clientSecret;
 		private String scopes = "openid,profile,email";
 		// Standard OIDC claims only. Providers that ship their own (Synology's
@@ -330,6 +333,7 @@ public class ServerSettings {
 		private String displayName = "OAuth 2.0";
 		private String clientId;
 		@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+		@EncryptedField("settings.oauth2.clientSecret")
 		private String clientSecret;
 		private String authorizationUri;
 		private String tokenUri;
@@ -374,6 +378,7 @@ public class ServerSettings {
 		private String baseDn;
 		private String managerDn;
 		@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+		@EncryptedField("settings.ldap.managerPassword")
 		private String managerPassword;
 		private String userSearchBase = "ou=people";
 		private String userSearchFilter = "(uid={0})";
@@ -413,6 +418,7 @@ public class ServerSettings {
 		private boolean ssl = true;
 		private String username;
 		@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+		@EncryptedField("settings.emailIngest.password")
 		private String password;
 		private String folder = "INBOX";
 		/** Project that receives issues created from inbound mail. */
@@ -433,17 +439,21 @@ public class ServerSettings {
 	public static class GitIntegration {
 		private String githubClientId;
 		@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+		@EncryptedField("settings.gitIntegration.githubClientSecret")
 		private String githubClientSecret;
 		private String gitlabClientId;
 		@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+		@EncryptedField("settings.gitIntegration.gitlabClientSecret")
 		private String gitlabClientSecret;
 		private String bitbucketClientId;
 		@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+		@EncryptedField("settings.gitIntegration.bitbucketClientSecret")
 		private String bitbucketClientSecret;
 		/** Public base URL provider webhooks POST to (e.g. https://…/api/v1). */
 		private String webhookBaseUrl;
 		/** Key for Git secrets stored at rest, at least 32 characters; overrides HINATA_GIT_TOKEN_SECRET. */
 		@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+		@EncryptedField("settings.gitIntegration.tokenSecret")
 		private String tokenSecret;
 
 		// ── Derived, read-only status (never persisted) ───────────────────────

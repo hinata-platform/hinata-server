@@ -1,5 +1,6 @@
 package com.ahmadre.hinata.mailingest;
 
+import com.ahmadre.openfle.mongodb.EncryptedField;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -46,6 +47,7 @@ public class IngestConnection {
 
 	/** Accepted on write, never echoed back to clients. */
 	@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+	@EncryptedField("ingestConnection.password")
 	private String password;
 
 	@Builder.Default

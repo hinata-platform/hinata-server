@@ -119,9 +119,10 @@ hinata:
   # Blank ⇒ falls back to base-url.
   web-base-url: ${HINATA_WEB_BASE_URL:}
   # Key for secrets stored in the database (2FA secrets, SMTP/IMAP/SSO/LDAP/Git
-  # provider passwords, mailbox passwords, the push gateway secret): Base64 of at
-  # least 32 bytes (openssl rand -base64 32). Empty: they are stored unencrypted.
-  # Once set, it can't be removed or changed without making those values unreadable.
+  # provider passwords, Git tokens, the push gateway secret), encrypted with OpenFLE:
+  # Base64 of at least 32 bytes (openssl rand -base64 32). Required: the server does
+  # not start without it. Once set, it can't be removed or changed without making
+  # those values unreadable.
   data-secret: ${HINATA_DATA_SECRET:}
   jwt:
     secret: ${HINATA_JWT_SECRET:change-me-change-me-change-me-change-me-change-me-change-me-1234}
@@ -343,6 +344,12 @@ hinata:
     # Minutes before a shift's start after which nobody moves up from its
     # waiting list any more; the planners fill the place themselves.
     waitlist-cutoff-minutes: ${HINATA_SHIFTS_WAITLIST_CUTOFF_MINUTES:120}
+
+# Field encryption (OpenFLE). The master key comes from hinata.data-secret
+# (HinataMasterKey). Plaintext is still read while installations that ran without
+# HINATA_DATA_SECRET are carried over; the migration encrypts it at startup.
+openfle:
+  plaintext-read: accept
 
 springdoc:
   api-docs:

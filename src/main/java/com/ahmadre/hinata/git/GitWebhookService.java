@@ -57,7 +57,6 @@ public class GitWebhookService {
 	private final GitService gitService;
 	private final GitOAuthClient api;
 	private final GitCommitLedger ledger;
-	private final TokenCipher cipher;
 	private final UserRepository users;
 	// Self-contained mapper (the app registers no ObjectMapper bean to inject).
 	private final ObjectMapper mapper = new ObjectMapper();
@@ -382,14 +381,7 @@ public class GitWebhookService {
 
 	/** A commit's line stats via the provider API; zeros when unavailable (best-effort). */
 	private GitOAuthClient.CommitStats commitStats(Project.Git repo, String sha) {
-		String token;
-		try {
-			token = cipher.decrypt(repo.getEncryptedToken(), TokenCipher.TOKEN);
-		}
-		catch (IllegalArgumentException | GitSecretMissingException _) {
-			token = null;   // unreadable token: no stats, the commit is still recorded
-		}
-		return api.commitStats(repo.getProvider(), token, repo.getOwner(), repo.getRepo(), sha);
+		return api.commitStats(repo.getProvider(), repo.getToken(), repo.getOwner(), repo.getRepo(), sha);
 	}
 
 	private static void putPr(GitDevInfo dev, GitDevInfo.PullRequest pr) {
@@ -551,18 +543,9 @@ public class GitWebhookService {
 		return repo.getOwner() + "/" + repo.getRepo();
 	}
 
-	/** The repository's webhook secret; {@code null} (delivery rejected) when it is missing or unreadable. */
-	private String secret(Project.Git repo) {
-		if (repo == null) {
-			return null;
-		}
-		try {
-			return cipher.decrypt(repo.getEncryptedWebhookSecret(), TokenCipher.WEBHOOK);
-		}
-		catch (IllegalArgumentException | GitSecretMissingException _) {
-			log.warn("[git] webhook secret of {} is unreadable; delivery rejected", slug(repo));
-			return null;
-		}
+	/** The repository's webhook secret; {@code null} (delivery rejected) when it is missing. */
+	private static String secret(Project.Git repo) {
+		return repo == null ? null : repo.getWebhookSecret();
 	}
 
 	/** Actor for automation/smart-commits: the user who connected the repo that fired. */

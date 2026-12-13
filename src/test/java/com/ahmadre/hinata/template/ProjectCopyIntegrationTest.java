@@ -275,7 +275,7 @@ class ProjectCopyIntegrationTest {
 	void theGitConnectionStaysBehind() {
 		Project connected = projects.findById(source.getId()).orElseThrow();
 		connected.setGit(Project.Git.builder().id("g1").provider("github")
-				.owner("asta").repo("beers").encryptedToken("secret-token").build());
+				.owner("asta").repo("beers").token("secret-token").build());
 		projects.save(connected);
 
 		Project copy = copies.copy(source.getId(), options("Beers 27", "BFQ27"), lead).project();
