@@ -288,7 +288,9 @@ hinata:
     bitbucket-client-id: ${HINATA_GIT_BITBUCKET_CLIENT_ID:}
     bitbucket-client-secret: ${HINATA_GIT_BITBUCKET_CLIENT_SECRET:}
     webhook-base-url: ${HINATA_GIT_WEBHOOK_BASE_URL:}
-    token-secret: ${HINATA_GIT_TOKEN_SECRET:change-me-change-me-change-me-git-tokens}
+    # Key for Git tokens and webhook secrets stored at rest: at least 32 characters.
+    # Without it, connecting a repository is refused (error.git.tokenSecretMissing).
+    token-secret: ${HINATA_GIT_TOKEN_SECRET:}
   ics:
     # Key for the calendar subscription URLs stored at rest: Base64, at least 32
     # bytes (openssl rand -base64 32). Empty on purpose. Without it the server

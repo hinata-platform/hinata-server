@@ -302,7 +302,7 @@ back to `HINATA_BASE_URL` + `/api/v1`. Register this callback at each provider:
 | `HINATA_GIT_GITLAB_CLIENT_ID` / `…_SECRET` | GitLab OAuth app credentials |
 | `HINATA_GIT_BITBUCKET_CLIENT_ID` / `…_SECRET` | Bitbucket OAuth consumer credentials |
 | `HINATA_GIT_WEBHOOK_BASE_URL` | Public API base for the OAuth callback **and** webhook registration |
-| `HINATA_GIT_TOKEN_SECRET` | Key that AES-GCM-encrypts stored access tokens at rest (**change the default in production**) |
+| `HINATA_GIT_TOKEN_SECRET` | Key for the Git access tokens and webhook secrets stored at rest (AES-256-GCM), at least 32 characters, e.g. `openssl rand -base64 48`. **There is no default: without it Git connections are switched off.** Values stored by older versions are carried over on the first start with it set. Changing it later makes stored values unreadable, and those projects have to reconnect. |
 
 </details>
 

@@ -163,8 +163,11 @@ public class HinataProperties {
 		private String bitbucketClientSecret = "";
 		/** Public base URL provider webhooks POST to, e.g. {@code https://…/api/v1/webhooks/git}. */
 		private String webhookBaseUrl = "";
-		/** Key used to encrypt stored provider access tokens at rest (>= 16 chars). */
-		private String tokenSecret = "change-me-change-me-change-me-git-tokens";
+		/**
+		 * Key for Git tokens and webhook secrets stored at rest, at least 32 characters.
+		 * No default: without it no Git secret is stored at all.
+		 */
+		private String tokenSecret = "";
 	}
 
 	/**
