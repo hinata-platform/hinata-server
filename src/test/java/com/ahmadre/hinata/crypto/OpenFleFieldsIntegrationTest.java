@@ -11,8 +11,11 @@ import com.ahmadre.hinata.user.User;
 import com.ahmadre.openfle.core.format.Envelope;
 import com.ahmadre.openfle.mongodb.FieldMigrator;
 import com.ahmadre.openfle.mongodb.MigrationReport;
+import com.mongodb.client.MongoClient;
+import com.mongodb.client.MongoClients;
 import org.bson.Document;
 import org.bson.types.Binary;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -67,8 +70,26 @@ class OpenFleFieldsIntegrationTest {
 	@Autowired private DataCipher dataCipher;
 	@Autowired private TokenCipher tokenCipher;
 
+	/**
+	 * Earlier values are already in the database. They go in past the application's client, which refuses
+	 * anything but an OpenFLE value for an encrypted field.
+	 */
+	private static MongoClient rawClient;
+	private MongoTemplate earlier;
+
+	@AfterAll
+	static void closeRawClient() {
+		if (rawClient != null) {
+			rawClient.close();
+		}
+	}
+
 	@BeforeEach
 	void empty() {
+		if (rawClient == null) {
+			rawClient = MongoClients.create(MONGO.getConnectionString());
+		}
+		earlier = new MongoTemplate(rawClient, mongo.getDb().getName());
 		for (String collection : List.of("users", "ingest_connections", "connect_enrollment", "server_settings",
 				"projects", "git_oauth_sessions")) {
 			mongo.remove(new Query(), collection);
@@ -95,7 +116,7 @@ class OpenFleFieldsIntegrationTest {
 	@Test
 	void everyOlderForm_isCarriedOver_andReadBack() throws Exception {
 		mongo.save(User.builder().id("u1").username("ada").email("ada@example.org").displayName("Ada").build());
-		mongo.updateFirst(new Query(Criteria.where("_id").is("u1")), new Update()
+		earlier.updateFirst(new Query(Criteria.where("_id").is("u1")), new Update()
 				.set("totpSecret", dataCipher.encrypt("TOTPSECRETBASE32", "user.totpSecret"))
 				.set("totpPendingSecret", "PENDINGBASE32"), "users");
 		Document settings = new Document("_id", ServerSettings.SINGLETON_ID);
@@ -106,22 +127,22 @@ class OpenFleFieldsIntegrationTest {
 				settings.get(path[0], Document.class).append(path[1], dataCipher.encrypt(plain(field.id()), field.id()));
 			}
 		}
-		mongo.insert(settings, "server_settings");
-		mongo.insert(new Document("_id", "c1").append("name", "Inbox")
+		earlier.insert(settings, "server_settings");
+		earlier.insert(new Document("_id", "c1").append("name", "Inbox")
 				.append("password", dataCipher.encrypt("imap-pw", "ingestConnection.password")), "ingest_connections");
-		mongo.insert(new Document("_id", ConnectEnrollment.SINGLETON_ID)
+		earlier.insert(new Document("_id", ConnectEnrollment.SINGLETON_ID)
 				.append("secret", dataCipher.encrypt("gateway-hmac-secret", "connectEnrollment.secret")), "connect_enrollment");
 		mongo.save(Project.builder().id("p1").key("P1").name("P")
 				.git(Project.Git.builder().id("g1").provider("github").build())
 				.extraRepos(new ArrayList<>(List.of(Project.Git.builder().id("g2").provider("gitlab").build())))
 				.build());
-		mongo.updateFirst(new Query(Criteria.where("_id").is("p1")), new Update()
+		earlier.updateFirst(new Query(Criteria.where("_id").is("p1")), new Update()
 				.set("git.encryptedToken", tokenCipher.encrypt("ghp_main", TokenCipher.TOKEN))
 				// The admin override in the settings above is the effective token secret.
 				.set("git.encryptedWebhookSecret", beforeV1("whsec_main", plain("settings.gitIntegration.tokenSecret")))
 				.set("extraRepos.0.encryptedToken", beforeV1("glpat_extra", "change-me-change-me-change-me-git-tokens")),
 				"projects");
-		mongo.insert(new Document("_id", "s1").append("projectId", "p1").append("provider", "github")
+		earlier.insert(new Document("_id", "s1").append("projectId", "p1").append("provider", "github")
 				.append("encryptedToken", tokenCipher.encrypt("gho_session", TokenCipher.OAUTH_SESSION)), "git_oauth_sessions");
 
 		MigrationReport report = migrator.run();
@@ -156,9 +177,9 @@ class OpenFleFieldsIntegrationTest {
 		String gitValueInDataField = tokenCipher.encrypt("ghp_main", TokenCipher.TOKEN);
 		String otherField = dataCipher.encrypt("smtp-pw", "settings.smtp.password");
 		String underAnotherSecret = beforeV1("ghp_lost", "a-secret-nobody-knows-any-more-at-all");
-		mongo.insert(new Document("_id", "u1").append("username", "ada")
+		earlier.insert(new Document("_id", "u1").append("username", "ada")
 				.append("totpSecret", gitValueInDataField).append("totpPendingSecret", otherField), "users");
-		mongo.insert(new Document("_id", "p1").append("key", "P1")
+		earlier.insert(new Document("_id", "p1").append("key", "P1")
 				.append("git", new Document("id", "g1").append("encryptedToken", dataValueInGitField)
 						.append("encryptedWebhookSecret", underAnotherSecret)), "projects");
 
