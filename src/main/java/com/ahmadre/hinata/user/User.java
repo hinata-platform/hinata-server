@@ -64,7 +64,7 @@ public class User {
 	@TextIndexed(weight = 10)
 	private String displayName;
 
-	/** BCrypt hash; null for SSO-provisioned accounts. Never serialized. */
+	/** Password hash (Argon2id, older ones BCrypt); null for SSO-provisioned accounts. Never serialized. */
 	@JsonIgnore
 	private String passwordHash;
 
@@ -145,13 +145,13 @@ public class User {
 	/** Set while a change to {@link #email} awaits confirmation at the new address. */
 	private String pendingEmail;
 
-	/** BCrypt hash of the pending email-change token; never serialized. */
+	/** Hash (Argon2id, older ones BCrypt) of the pending email-change token; never serialized. */
 	@JsonIgnore
 	private String emailChangeTokenHash;
 
 	private Instant emailChangeExpiresAt;
 
-	/** BCrypt hash of the one-time password-reset token; never serialized. */
+	/** Hash (Argon2id, older ones BCrypt) of the one-time password-reset token; never serialized. */
 	@JsonIgnore
 	private String passwordResetTokenHash;
 
@@ -161,7 +161,7 @@ public class User {
 
 	// --- Self-registration + email verification ------------------------------
 
-	/** BCrypt hash of the one-time email-verification token; never serialized. */
+	/** Hash (Argon2id, older ones BCrypt) of the one-time email-verification token; never serialized. */
 	@JsonIgnore
 	private String emailVerificationTokenHash;
 
@@ -186,7 +186,7 @@ public class User {
 	/** First accepted invite / first successful sign-in. Backfilled to {@link #createdAt}. */
 	private Instant joinedAt;
 
-	/** BCrypt hash of the one-time invite token; never serialized. */
+	/** Hash (Argon2id, older ones BCrypt) of the one-time invite token; never serialized. */
 	@JsonIgnore
 	private String inviteTokenHash;
 
@@ -205,7 +205,7 @@ public class User {
 	@JsonIgnore
 	private String totpPendingSecret;
 
-	/** BCrypt hashes of the unused recovery codes; never serialized. */
+	/** Hashes (Argon2id, older ones BCrypt) of the unused recovery codes; never serialized. */
 	@JsonIgnore
 	@Builder.Default
 	private List<String> recoveryCodeHashes = new ArrayList<>();

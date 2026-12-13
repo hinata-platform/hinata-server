@@ -11,8 +11,9 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Stores and consumes 2FA recovery codes. Codes are only ever held as BCrypt
- * hashes; the plaintext set is shown to the user exactly once at generation.
+ * Stores and consumes 2FA recovery codes. Codes are only ever held as hashes
+ * (Argon2id, older ones BCrypt);
+ * the plaintext set is shown to the user exactly once at generation.
  */
 @Service
 @RequiredArgsConstructor
