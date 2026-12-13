@@ -1,5 +1,5 @@
 # ---- Build stage ----
-FROM eclipse-temurin:25-jdk-alpine AS build
+FROM eclipse-temurin:25-jdk-alpine@sha256:22edbb1021420ae6e248519d1af07577742314d67d4c60fcbb2e285b7e47fa78 AS build
 WORKDIR /workspace
 # Copy the Gradle wrapper + build definition first so dependency resolution is
 # cached in its own layer and only re-runs when the build files change.
@@ -11,7 +11,7 @@ COPY src src
 RUN ./gradlew --no-daemon -x test clean bootJar
 
 # ---- Runtime stage ----
-FROM eclipse-temurin:25-jre-alpine
+FROM eclipse-temurin:25-jre-alpine@sha256:69c2a26e9894016e274c880fa542956d005b3755f84db765145185e87405bd89
 # Run the container in UTC so timestamps are timezone-deterministic (the app also
 # pins the JVM default zone to UTC in code; this keeps OS-level tools aligned).
 ENV TZ=UTC
