@@ -130,6 +130,13 @@ services:
       # Key for the stored calendar subscription URLs (Base64, at least 32 bytes).
       # Empty keeps calendar subscriptions off; see HinataProperties.Ics.
       HINATA_ICS_SECRET: ${HINATA_ICS_SECRET:-}
+      # Key for secrets stored in MongoDB (2FA, mail, SSO, LDAP and Git provider
+      # passwords): Base64 of 32 bytes, openssl rand -base64 32. Empty stores them
+      # unencrypted. Once set, keep it: without it those values can't be read.
+      HINATA_DATA_SECRET: ${HINATA_DATA_SECRET:-}
+      # Key for stored Git tokens and webhook secrets: at least 32 characters,
+      # openssl rand -base64 48. Empty refuses to connect Git repositories.
+      HINATA_GIT_TOKEN_SECRET: ${HINATA_GIT_TOKEN_SECRET:-}
       HINATA_ICS_ALLOWED_HOSTS: ${HINATA_ICS_ALLOWED_HOSTS:-}
       HINATA_ICS_DENIED_HOSTS: ${HINATA_ICS_DENIED_HOSTS:-}
       # Planned minutes per weekday, Monday first, for people without their own.
