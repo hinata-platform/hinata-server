@@ -442,7 +442,7 @@ public class ServerSettings {
 		private String bitbucketClientSecret;
 		/** Public base URL provider webhooks POST to (e.g. https://…/api/v1). */
 		private String webhookBaseUrl;
-		/** Key used to encrypt stored provider access tokens at rest (>= 16 chars). */
+		/** Key for Git secrets stored at rest, at least 32 characters; overrides HINATA_GIT_TOKEN_SECRET. */
 		@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
 		private String tokenSecret;
 

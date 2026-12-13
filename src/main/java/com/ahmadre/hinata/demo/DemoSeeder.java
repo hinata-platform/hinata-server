@@ -13,6 +13,7 @@ import com.ahmadre.hinata.board.SprintRepository;
 import com.ahmadre.hinata.config.HinataProperties;
 import com.ahmadre.hinata.git.GitDevInfo;
 import com.ahmadre.hinata.git.GitDevInfoRepository;
+import com.ahmadre.hinata.git.GitIntegrationSettings;
 import com.ahmadre.hinata.git.GitService;
 import com.ahmadre.hinata.git.TokenCipher;
 import com.ahmadre.hinata.ics.IcsUrlCipher;
@@ -116,6 +117,7 @@ public class DemoSeeder {
 	private final GitService gitService;
 	private final GitDevInfoRepository gitDevInfos;
 	private final TokenCipher tokenCipher;
+	private final GitIntegrationSettings gitSettings;
 	/** Calendar addresses are only ever stored encrypted, the demo's as well. */
 	private final IcsUrlCipher icsCipher;
 	/** The two halves of HIN-120 the seeder needs: whether the module is on, and the copy. */
@@ -713,7 +715,9 @@ public class DemoSeeder {
 				.method(method)
 				.branchTemplate("{key}-{summary}")
 				.automation(automation)
-				.encryptedToken(tokenCipher.encrypt(provider + "-demo-token-" + project.getKey()))
+				// Demo connections talk to no provider; without a real token secret they carry no token.
+				.encryptedToken(gitSettings.tokenSecretConfigured()
+						? tokenCipher.encrypt(provider + "-demo-token-" + project.getKey(), TokenCipher.TOKEN) : null)
 				.build());
 		return projects.save(fresh);
 	}

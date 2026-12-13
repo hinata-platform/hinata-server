@@ -19,8 +19,15 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class GitIntegrationSettings {
 
-	/** The out-of-the-box placeholder; treated as "no real secret configured". */
+	/**
+	 * The placeholder older servers encrypted with when no secret was set. It is in the
+	 * public source, so it never counts as configured and nothing new is encrypted with
+	 * it; {@link TokenCipher} only still reads values written under it.
+	 */
 	static final String DEFAULT_TOKEN_SECRET = "change-me-change-me-change-me-git-tokens";
+
+	/** The shortest token secret accepted: 32 characters. */
+	static final int MIN_TOKEN_SECRET_LENGTH = 32;
 
 	private final SettingsService settings;
 	private final HinataProperties properties;
@@ -83,10 +90,11 @@ public class GitIntegrationSettings {
 		return !isBlank(clientId(provider)) && !isBlank(clientSecret(provider));
 	}
 
-	/** Whether a non-placeholder token secret is in effect. */
+	/** Whether a real token secret is in effect: set, not the placeholder, at least 32 characters. */
 	public boolean tokenSecretConfigured() {
 		String secret = tokenSecret();
-		return !isBlank(secret) && !DEFAULT_TOKEN_SECRET.equals(secret);
+		return !isBlank(secret) && !DEFAULT_TOKEN_SECRET.equals(secret)
+				&& secret.length() >= MIN_TOKEN_SECRET_LENGTH;
 	}
 
 	/**

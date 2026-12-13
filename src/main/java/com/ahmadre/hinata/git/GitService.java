@@ -78,6 +78,7 @@ public class GitService {
 	public OAuthStart oauthStart(String projectId, String provider, User user) {
 		Project project = requireLead(projectId, user);
 		validateProvider(provider);
+		requireTokenSecret();
 		if (!config.configured(provider)) {
 			return new OAuthStart(null, null, false);
 		}
@@ -112,7 +113,7 @@ public class GitService {
 		}
 		try {
 			String token = api.exchangeCode(session.getProvider(), code, config.oauthRedirectUri());
-			session.setEncryptedToken(cipher.encrypt(token));
+			session.setEncryptedToken(cipher.encrypt(token, TokenCipher.OAUTH_SESSION));
 			session.setStatus(GitOAuthSession.Status.AUTHORIZED);
 			session.setError(null);
 			oauthSessions.save(session);
@@ -160,7 +161,7 @@ public class GitService {
 		if (isBlank(owner) || isBlank(repo)) {
 			throw ApiException.badRequest("error.git.repoRequired");
 		}
-		GitOAuthSession session = requireAuthorizedSession(state, projectId, provider, user);
+		String token = sessionToken(state, projectId, provider, user);
 		Instant now = Instant.now();
 		Project.Git connection = Project.Git.builder()
 				.id(newRepoId())
@@ -174,12 +175,12 @@ public class GitService {
 				.method("oauth")
 				.branchTemplate(DEFAULT_TEMPLATE)
 				.automation(defaultAutomation(project))
-				.encryptedToken(session.getEncryptedToken())
+				.encryptedToken(cipher.encrypt(token, TokenCipher.TOKEN))
 				.build();
 		addConnection(project, connection);
-		registerWebhook(connection, cipher.decrypt(session.getEncryptedToken()));
+		registerWebhook(connection, token);
 		Project saved = projects.save(project);
-		oauthSessions.deleteById(session.getState());
+		oauthSessions.deleteById(state);
 		return saved;
 	}
 
@@ -189,6 +190,7 @@ public class GitService {
 		if (isBlank(repoUrl) || isBlank(token)) {
 			throw ApiException.badRequest("error.git.tokenRequired");
 		}
+		requireTokenSecret();
 		String provider = detectProvider(repoUrl);
 		String[] ownerRepo = ownerRepoFromUrl(repoUrl, project.getKey());
 		Instant now = Instant.now();
@@ -204,7 +206,7 @@ public class GitService {
 				.method("token")
 				.branchTemplate(DEFAULT_TEMPLATE)
 				.automation(defaultAutomation(project))
-				.encryptedToken(cipher.encrypt(token))
+				.encryptedToken(cipher.encrypt(token, TokenCipher.TOKEN))
 				.build();
 		addConnection(project, connection);
 		registerWebhook(connection, token);
@@ -223,8 +225,14 @@ public class GitService {
 			return project;
 		}
 		if (!isBlank(target.getWebhookId())) {
-			api.deleteWebhook(target.getProvider(), cipher.decrypt(target.getEncryptedToken()),
-					target.getOwner(), target.getRepo(), target.getWebhookId());
+			String token = readableToken(target);
+			if (token != null) {
+				api.deleteWebhook(target.getProvider(), token, target.getOwner(), target.getRepo(), target.getWebhookId());
+			}
+			else {
+				log.warn("[git] access token of {}/{} is unreadable, so its webhook stays at the provider; disconnecting anyway",
+						target.getOwner(), target.getRepo());
+			}
 		}
 		removeConnection(project, target);
 		return projects.save(project);
@@ -399,7 +407,7 @@ public class GitService {
 		// back its optimistic state.
 		if ("MERGED".equals(newState)) {
 			Project.Git repo = repoFor(project, pr);
-			api.mergePr(repo.getProvider(), cipher.decrypt(repo.getEncryptedToken()),
+			api.mergePr(repo.getProvider(), cipher.decrypt(repo.getEncryptedToken(), TokenCipher.TOKEN),
 					repo.getOwner(), repo.getRepo(), number);
 		}
 		pr.setState(newState);
@@ -710,7 +718,7 @@ public class GitService {
 	/** Resolves + decrypts the provider token from an authorized OAuth session. */
 	private String sessionToken(String state, String projectId, String provider, User user) {
 		GitOAuthSession session = requireAuthorizedSession(state, projectId, provider, user);
-		String token = cipher.decrypt(session.getEncryptedToken());
+		String token = cipher.decrypt(session.getEncryptedToken(), TokenCipher.OAUTH_SESSION);
 		if (isBlank(token)) {
 			throw ApiException.badRequest("error.git.oauthNotAuthorized");
 		}
@@ -739,6 +747,23 @@ public class GitService {
 		return callbackPage(false, userMessage);
 	}
 
+	/** Refuses to start storing a Git secret while it could only be encrypted under a public key. */
+	private void requireTokenSecret() {
+		if (!config.tokenSecretConfigured()) {
+			throw new GitSecretMissingException();
+		}
+	}
+
+	/** The repository's access token, or {@code null} when it cannot be decrypted (the reason is not logged). */
+	private String readableToken(Project.Git repo) {
+		try {
+			return cipher.decrypt(repo.getEncryptedToken(), TokenCipher.TOKEN);
+		}
+		catch (IllegalArgumentException | GitSecretMissingException _) {
+			return null;
+		}
+	}
+
 	private String newState() {
 		byte[] bytes = new byte[32];
 		random.nextBytes(bytes);
@@ -756,7 +781,7 @@ public class GitService {
 			String hookId = api.registerWebhook(git.getProvider(), plainToken, git.getOwner(),
 					git.getRepo(), callback, secret);
 			git.setWebhookId(hookId);
-			git.setEncryptedWebhookSecret(cipher.encrypt(secret));
+			git.setEncryptedWebhookSecret(cipher.encrypt(secret, TokenCipher.WEBHOOK));
 		}
 		catch (RuntimeException e) {
 			log.warn("[git] webhook registration for {}/{} failed: {}",
