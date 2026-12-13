@@ -27,10 +27,8 @@ import java.util.Base64;
  * it is kept encrypted at rest and appears in no log, audit entry or response;
  * the subscriber is shown a masked host instead.
  *
- * <p>This is deliberately not {@code git/TokenCipher}, which derives its key from
- * a secret with a hardcoded default: an instance that never set that secret
- * encrypts with a key everyone who reads the source knows. The key here comes
- * from {@code HINATA_ICS_SECRET} and from nowhere else. Without it
+ * <p>The key comes from {@code HINATA_ICS_SECRET} and from nowhere else, never
+ * from a default in the source. Without it
  * {@link #isConfigured()} is false, and callers refuse to store a subscription
  * at all rather than store it under a key that protects nothing.
  *

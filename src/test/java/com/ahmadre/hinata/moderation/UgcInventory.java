@@ -552,7 +552,6 @@ final class UgcInventory {
 			entry("server_settings.gitIntegration.githubClientSecret", system()),
 			entry("server_settings.gitIntegration.gitlabClientId", system()),
 			entry("server_settings.gitIntegration.gitlabClientSecret", system()),
-			entry("server_settings.gitIntegration.tokenSecret", system()),
 			entry("server_settings.gitIntegration.webhookBaseUrl", system()),
 			entry("server_settings.holidays.region", system()),
 			entry("server_settings.id", system()),

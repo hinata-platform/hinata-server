@@ -139,6 +139,9 @@ hinata:
     role-id: ${HINATA_KMS_ROLE_ID:}
     secret-id-file: ${HINATA_KMS_SECRET_ID_FILE:}
     token-file: ${HINATA_KMS_TOKEN_FILE:}
+    # Rotates every data key once: set a new label (for example the date). The next start makes
+    # new data keys, encrypts the stored values again and deletes the old keys (DataKeyRotation).
+    rotate-data-keys: ${HINATA_KMS_ROTATE_DATA_KEYS:}
   jwt:
     # Required; the server does not start without it (openssl rand -base64 64).
     secret: ${HINATA_JWT_SECRET:}
@@ -310,9 +313,6 @@ hinata:
     bitbucket-client-id: ${HINATA_GIT_BITBUCKET_CLIENT_ID:}
     bitbucket-client-secret: ${HINATA_GIT_BITBUCKET_CLIENT_SECRET:}
     webhook-base-url: ${HINATA_GIT_WEBHOOK_BASE_URL:}
-    # Key for Git tokens and webhook secrets stored at rest: at least 32 characters.
-    # Without it, connecting a repository is refused (error.git.tokenSecretMissing).
-    token-secret: ${HINATA_GIT_TOKEN_SECRET:}
   ics:
     # Key for the calendar subscription URLs stored at rest: Base64, at least 32
     # bytes (openssl rand -base64 32). Empty on purpose. Without it the server
@@ -362,10 +362,8 @@ hinata:
     waitlist-cutoff-minutes: ${HINATA_SHIFTS_WAITLIST_CUTOFF_MINUTES:120}
 
 # Field encryption (OpenFLE). The master key comes from hinata.data-secret or hinata.kms
-# (HinataKeyService). Plaintext is still read while installations that ran without
-# HINATA_DATA_SECRET are carried over; the migration encrypts it at startup.
-openfle:
-  plaintext-read: accept
+# (HinataKeyService). Plaintext in an encrypted field is refused (openfle.plaintext-read
+# defaults to reject): the previous version carried every value over at its first start.
 
 springdoc:
   api-docs:

@@ -8,7 +8,7 @@ import com.ahmadre.hinata.user.User;
 import java.util.List;
 
 /**
- * Every field {@link DataCipher} encrypts, in one place.
+ * The secret fields of the server settings and the other documents OpenFLE encrypts, in one place.
  *
  * <p>The {@link Field#id()} is authenticated with each value, so it may never change
  * once values are stored under it; it does not follow class or field renames.
@@ -38,7 +38,6 @@ public final class EncryptedFields {
 			settings(ServerSettings.GitIntegration.class, "gitIntegration", "githubClientSecret"),
 			settings(ServerSettings.GitIntegration.class, "gitIntegration", "gitlabClientSecret"),
 			settings(ServerSettings.GitIntegration.class, "gitIntegration", "bitbucketClientSecret"),
-			settings(ServerSettings.GitIntegration.class, "gitIntegration", "tokenSecret"),
 			new Field(IngestConnection.class, "password", "ingest_connections", "password", "ingestConnection.password"),
 			new Field(ConnectEnrollment.class, "secret", "connect_enrollment", "secret", "connectEnrollment.secret"));
 

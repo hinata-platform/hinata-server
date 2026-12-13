@@ -193,7 +193,6 @@ services:
       HINATA_KMS_TOKEN_FILE: ${HINATA_KMS_TOKEN_FILE:-}
       # Key for stored Git tokens and webhook secrets: at least 32 characters,
       # openssl rand -base64 48. Empty refuses to connect Git repositories.
-      HINATA_GIT_TOKEN_SECRET: ${HINATA_GIT_TOKEN_SECRET:-}
       HINATA_ICS_ALLOWED_HOSTS: ${HINATA_ICS_ALLOWED_HOSTS:-}
       HINATA_ICS_DENIED_HOSTS: ${HINATA_ICS_DENIED_HOSTS:-}
       # Planned minutes per weekday, Monday first, for people without their own.
