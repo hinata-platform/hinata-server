@@ -44,6 +44,15 @@ public class HinataProperties {
 	/** Optional defaults used to pre-fill or skip the first-run setup wizard. */
 	private Setup setup = new Setup();
 
+	/**
+	 * Key for secrets stored in the database ({@code HINATA_DATA_SECRET}): two-factor
+	 * secrets, the mail, sign-in and Git provider passwords in the settings, mailbox
+	 * passwords and the push gateway secret. Base64 of at least 32 bytes. Without it
+	 * they are stored as before; with it they are written encrypted, and values stored
+	 * before are carried over once after startup.
+	 */
+	private String dataSecret = "";
+
 	/** Frontend base URL for deep links ({@link #webBaseUrl} or {@link #baseUrl}). */
 	public String webBase() {
 		String url = (webBaseUrl != null && !webBaseUrl.isBlank()) ? webBaseUrl : baseUrl;

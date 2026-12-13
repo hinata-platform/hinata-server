@@ -118,6 +118,11 @@ hinata:
   # Frontend (Flutter web) base URL for email deep links, e.g. http://localhost:3000.
   # Blank ⇒ falls back to base-url.
   web-base-url: ${HINATA_WEB_BASE_URL:}
+  # Key for secrets stored in the database (2FA secrets, SMTP/IMAP/SSO/LDAP/Git
+  # provider passwords, mailbox passwords, the push gateway secret): Base64 of at
+  # least 32 bytes (openssl rand -base64 32). Empty: they are stored unencrypted.
+  # Once set, it can't be removed or changed without making those values unreadable.
+  data-secret: ${HINATA_DATA_SECRET:}
   jwt:
     secret: ${HINATA_JWT_SECRET:change-me-change-me-change-me-change-me-change-me-change-me-1234}
     access-token-seconds: ${HINATA_JWT_ACCESS_SECONDS:900}
