@@ -108,6 +108,48 @@ services:
       - ./deploy/seaweedfs:/opt/hinata:ro
     networks: [hinata]
 
+  # Key service for Hinata's master key (Transit). Only started with the "kms"
+  # profile; set it up once with ./deploy/openbao/setup.sh. Unseals itself
+  # after a restart with the static key in the volume openbao-secrets.
+  openbao:
+    image: quay.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+    restart: unless-stopped
+    profiles: [kms]
+    command: ["server"]
+    environment:
+      BAO_ADDR: https://127.0.0.1:8200
+      BAO_CACERT: /openbao/secrets/tls/ca.crt
+    volumes:
+      - ./deploy/openbao/config.hcl:/openbao/config/config.hcl:ro
+      - openbao-secrets:/openbao/secrets:ro
+      # /openbao/file belongs to the openbao user in the image, so a new volume
+      # there does too.
+      - openbao-data:/openbao/file
+    healthcheck:
+      # Exit 0 only when initialised and unsealed.
+      test: ["CMD", "bao", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks: [hinata]
+
+  # One-off: run by deploy/openbao/setup.sh, never by "up".
+  openbao-init:
+    image: quay.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+    profiles: [kms-init]
+    # Root, to hand the secret ID to the user hinata-server runs as (10001).
+    user: "0"
+    entrypoint: ["sh", "/opt/hinata/init.sh"]
+    environment:
+      BAO_ADDR: https://openbao:8200
+      BAO_CACERT: /openbao/secrets/tls/ca.crt
+    volumes:
+      - ./deploy/openbao:/opt/hinata:ro
+      - openbao-secrets:/openbao/secrets
+      - openbao-client:/openbao/client
+    networks: [hinata]
+
   hinata-server:
     # Pulled from GHCR (built & pushed by CI). No build context is needed on the
     # deployment host / Portainer. Pin a release by setting HINATA_SERVER_TAG.
@@ -121,6 +163,10 @@ services:
         # Optional: satisfied by the local-storage profile; ignored when the
         # stack uses an external object store and SeaweedFS is not started.
         required: false
+      openbao:
+        condition: service_healthy
+        # Optional: only with the "kms" profile.
+        required: false
     environment:
       SPRING_PROFILES_ACTIVE: prod
       HINATA_BASE_URL: ${HINATA_BASE_URL:?set in .env}
@@ -130,10 +176,21 @@ services:
       # Key for the stored calendar subscription URLs (Base64, at least 32 bytes).
       # Empty keeps calendar subscriptions off; see HinataProperties.Ics.
       HINATA_ICS_SECRET: ${HINATA_ICS_SECRET:-}
-      # Key for secrets stored in MongoDB (2FA, mail, SSO, LDAP and Git provider
-      # passwords): Base64 of 32 bytes, openssl rand -base64 32. Empty stores them
-      # unencrypted. Once set, keep it: without it those values can't be read.
+      # Master key for secrets stored in MongoDB (2FA, mail, SSO, LDAP and Git
+      # provider passwords). Either HINATA_DATA_SECRET (Base64 of 32 bytes,
+      # openssl rand -base64 32) or a key service (HINATA_KMS_*); without both
+      # the server does not start. Once set, keep it: without it those values
+      # can't be read. ./deploy/openbao/setup.sh sets up the bundled OpenBao.
       HINATA_DATA_SECRET: ${HINATA_DATA_SECRET:-}
+      HINATA_KMS_PROVIDER: ${HINATA_KMS_PROVIDER:-local}
+      HINATA_KMS_ADDRESS: ${HINATA_KMS_ADDRESS:-}
+      HINATA_KMS_CA_CERT: ${HINATA_KMS_CA_CERT:-}
+      HINATA_KMS_TRANSIT_MOUNT: ${HINATA_KMS_TRANSIT_MOUNT:-transit}
+      HINATA_KMS_KEY_NAME: ${HINATA_KMS_KEY_NAME:-hinata}
+      HINATA_KMS_AUTH: ${HINATA_KMS_AUTH:-approle}
+      HINATA_KMS_ROLE_ID: ${HINATA_KMS_ROLE_ID:-}
+      HINATA_KMS_SECRET_ID_FILE: ${HINATA_KMS_SECRET_ID_FILE:-}
+      HINATA_KMS_TOKEN_FILE: ${HINATA_KMS_TOKEN_FILE:-}
       # Key for stored Git tokens and webhook secrets: at least 32 characters,
       # openssl rand -base64 48. Empty refuses to connect Git repositories.
       HINATA_GIT_TOKEN_SECRET: ${HINATA_GIT_TOKEN_SECRET:-}
@@ -189,6 +246,9 @@ services:
       # App client certificate (keystore) + CA (truststore) for MONGODB-X509.
       - ./deploy/x509/prod/hinata-app.p12:/etc/hinata/x509/hinata-app.p12:ro
       - ./deploy/x509/prod/truststore.p12:/etc/hinata/x509/truststore.p12:ro
+      # CA certificate and AppRole secret ID for OpenBao, written by
+      # deploy/openbao/init.sh; empty without the "kms" profile.
+      - openbao-client:/etc/hinata/kms:ro
     ports:
       # Published on the host port the reverse proxy (cloud.asta.hn) forwards
       # api.track.asta.hn:443 → host:3356 to. Override with HINATA_PORT.
@@ -199,6 +259,9 @@ volumes:
   mongo1-data:
   mongo2-data:
   seaweedfs-data:
+  openbao-data:
+  openbao-secrets:
+  openbao-client:
 
 networks:
   hinata:

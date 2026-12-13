@@ -1,5 +1,6 @@
 package com.ahmadre.hinata.git;
 
+import com.ahmadre.openfle.mongodb.EncryptedField;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -8,6 +9,7 @@ import lombok.NoArgsConstructor;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
+import org.springframework.data.mongodb.core.mapping.Field;
 
 import java.time.Instant;
 
@@ -44,9 +46,11 @@ public class GitOAuthSession {
 
 	private Status status;
 
-	/** AES-GCM-encrypted provider access token; set once the callback succeeds. */
+	/** Provider access token, encrypted at rest by OpenFLE; set once the callback succeeds. */
 	@JsonIgnore
-	private String encryptedToken;
+	@Field("encryptedToken")
+	@EncryptedField("git.oauthSessionToken")
+	private String token;
 
 	/** Populated when the flow fails (provider error / user denied). */
 	private String error;

@@ -1,5 +1,6 @@
 package com.ahmadre.hinata.user;
 
+import com.ahmadre.openfle.mongodb.EncryptedField;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Builder;
 import lombok.Data;
@@ -199,10 +200,12 @@ public class User {
 
 	/** Active Base32 TOTP secret; never serialized. Encrypt at rest in prod. */
 	@JsonIgnore
+	@EncryptedField("user.totpSecret")
 	private String totpSecret;
 
 	/** Base32 secret held during enrolment until the first code verifies. */
 	@JsonIgnore
+	@EncryptedField("user.totpPendingSecret")
 	private String totpPendingSecret;
 
 	/** Hashes (Argon2id, older ones BCrypt) of the unused recovery codes; never serialized. */

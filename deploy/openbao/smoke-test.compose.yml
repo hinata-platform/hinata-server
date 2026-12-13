@@ -1,0 +1,27 @@
+# Used only by deploy/openbao/smoke-test.sh: one MongoDB without TLS and
+# without the X.509 files, so the stack runs without the production PKI, and
+# no mail server.
+services:
+  mongo1:
+    command: !override ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    environment: !reset {}
+    volumes: !override
+      - mongo1-data:/data/db
+    healthcheck:
+      test: !override
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - "try { rs.status().ok } catch (e) { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'mongo1:27017'}]}).ok }"
+      interval: 5s
+      start_period: 5s
+
+  hinata-server:
+    environment:
+      HINATA_MONGODB_URI: mongodb://mongo1:27017/hinata?replicaSet=rs0
+      HINATA_MONGO_TLS_ENABLED: "false"
+      # No mail server in the test.
+      MANAGEMENT_HEALTH_MAIL_ENABLED: "false"
+    volumes: !override
+      - openbao-client:/etc/hinata/kms:ro

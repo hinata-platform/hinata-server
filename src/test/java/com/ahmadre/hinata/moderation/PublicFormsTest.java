@@ -25,7 +25,13 @@ class PublicFormsTest {
 
 	private final MovableClock clock = new MovableClock(Instant.parse("2026-10-24T10:00:00Z"));
 	private final MongoTemplate mongo = mock(MongoTemplate.class);
-	private final PublicForms forms = new PublicForms(mongo, clock, new HinataProperties());
+	private final PublicForms forms = new PublicForms(mongo, clock, properties());
+
+	private static HinataProperties properties() {
+		HinataProperties properties = new HinataProperties();
+		properties.getJwt().setSecret("test-only-jwt-secret-0123456789abcdef0123456789abcdef0123456789abcdef");
+		return properties;
+	}
 
 	@Test
 	void aTokenIsGoodForItsAddressOnceItIsOldEnough() {

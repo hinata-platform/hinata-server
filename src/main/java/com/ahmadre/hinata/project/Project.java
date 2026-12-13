@@ -1,5 +1,6 @@
 package com.ahmadre.hinata.project;
 
+import com.ahmadre.openfle.mongodb.EncryptedField;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AccessLevel;
@@ -16,6 +17,7 @@ import org.springframework.data.mongodb.core.index.CompoundIndex;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.index.TextIndexed;
 import org.springframework.data.mongodb.core.mapping.Document;
+import org.springframework.data.mongodb.core.mapping.Field;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -276,14 +278,18 @@ public class Project {
 		private String branchTemplate = "{key}-{summary}";
 		@Builder.Default
 		private Automation automation = Automation.off();
-		/** Provider access token, encrypted at rest. Never sent to clients. */
+		/** Provider access token, encrypted at rest by OpenFLE. Never sent to clients. */
 		@JsonIgnore
-		private String encryptedToken;
+		@Field("encryptedToken")
+		@EncryptedField("git.token")
+		private String token;
 		/** Provider webhook id, kept so the hook can be removed on disconnect. */
 		private String webhookId;
-		/** Webhook signing secret, encrypted at rest. Never sent to clients. */
+		/** Webhook signing secret, encrypted at rest by OpenFLE. Never sent to clients. */
 		@JsonIgnore
-		private String encryptedWebhookSecret;
+		@Field("encryptedWebhookSecret")
+		@EncryptedField("git.webhookSecret")
+		private String webhookSecret;
 	}
 
 	/**

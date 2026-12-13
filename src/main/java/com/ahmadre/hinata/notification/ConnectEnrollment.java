@@ -1,5 +1,6 @@
 package com.ahmadre.hinata.notification;
 
+import com.ahmadre.openfle.mongodb.EncryptedField;
 import lombok.Data;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.mapping.Document;
@@ -27,6 +28,7 @@ public class ConnectEnrollment {
 	private String gatewayBaseUrl;
 
 	private String serverId;
+	@EncryptedField("connectEnrollment.secret")
 	private String secret;
 
 	/** Nonce served at /.well-known/hinata-connect-challenge (domain proof). */

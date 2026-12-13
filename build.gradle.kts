@@ -35,6 +35,8 @@ val pdfboxVersion = "3.0.8"
 // Belongs in dependency monitoring; keep it current rather than pinned old.
 val poiVersion = "6.0.0"
 val springdocScalarVersion = "3.2.1"
+// OpenFLE encrypts the secret fields in MongoDB (TOTP secrets, passwords, tokens).
+val openfleVersion = "1.1.0"
 // Spring AI provides the MCP (Model Context Protocol) server: it embeds the
 // official io.modelcontextprotocol Java SDK and auto-configures the WebMVC
 // Streamable-HTTP transport + @McpTool/@McpResource/@McpPrompt scanning. Spring
@@ -112,6 +114,8 @@ dependencies {
     // Web / data / platform starters
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-data-mongodb")
+    implementation("com.ahmadre.openfle:openfle-spring-boot-starter:$openfleVersion")
+    implementation("com.ahmadre.openfle:openfle-openbao:$openfleVersion")
     implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("org.springframework.boot:spring-boot-starter-mail")
