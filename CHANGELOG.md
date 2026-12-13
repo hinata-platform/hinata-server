@@ -6,7 +6,28 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **Breaking:** the server no longer starts without a master key for the
+  secrets it stores in MongoDB. Set `HINATA_DATA_SECRET` (Base64 of 32 bytes)
+  or a key service (`HINATA_KMS_*`). Values stored unencrypted before are
+  encrypted at the next start
+- **Breaking:** the server no longer starts without `HINATA_JWT_SECRET`, with
+  the old example value, or with fewer than 64 bytes. The built-in default is
+  gone
+- Field encryption now uses OpenFLE: every value is encrypted with a data key,
+  and the data keys are wrapped with the master key. Existing values are
+  converted at the next start
+
 ### Added
+- OpenBao Transit as key service for the master key
+  (`HINATA_KMS_PROVIDER=openbao`, `HINATA_KMS_ADDRESS`, AppRole, Kubernetes or
+  token sign-in). While `HINATA_DATA_SECRET` is also set, the server moves
+  every data key to OpenBao at the start; `HINATA_KMS_PROVIDER=local` goes
+  back. After a Transit key rotation the data keys are wrapped again at the
+  next start
+- Compose profile `kms` with a bundled OpenBao: `./deploy/openbao/setup.sh`
+  sets it up (static seal, TLS, a policy limited to the key `hinata`, AppRole)
+  and `./deploy/openbao/smoke-test.sh` checks the whole setup
 - Pluggable object-storage backends behind `HINATA_STORAGE_PROVIDER`:
   `s3` (bundled MinIO, AWS S3, Google Cloud Storage interop, Cloudflare R2,
   DigitalOcean Spaces, …) and `azure` (Azure Blob Storage via its native API,
