@@ -6,3 +6,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+  # Base images are pinned to digests (Dockerfile); Dependabot keeps the tag
+  # and digest current so JDK security and TLS updates are not missed.
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: weekly
