@@ -1,10 +1,7 @@
 package com.ahmadre.hinata.crypto;
 
-import com.ahmadre.hinata.config.HinataProperties;
 import com.ahmadre.openfle.core.key.KeyEncryptor;
 import com.ahmadre.openfle.core.key.LocalKeyEncryptor;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -20,11 +17,10 @@ import java.util.Map;
  * SHA-256 over a label, a zero byte and the decoded secret. The label differs from the
  * one the old {@code v1:} values were written with, so the two keys never coincide.
  *
- * <p>Without the secret the server does not start: the fields OpenFLE protects (2FA
- * secrets, passwords, tokens) would otherwise have nowhere safe to go.
+ * <p>{@link HinataKeyService} hands the key to OpenFLE as {@code openfle.master-keys}; with
+ * a key service it stays readable until every data key has moved.
  */
-@Configuration(proxyBeanMethods = false)
-public class HinataMasterKey {
+public final class HinataMasterKey {
 
 	/** The id stored with every data key this master key wraps. */
 	public static final String ID = "hinata-data-v1";
@@ -33,9 +29,7 @@ public class HinataMasterKey {
 	private static final int MIN_SECRET_BYTES = 32;
 	private static final String HOW_TO = " (create one with: openssl rand -base64 32)";
 
-	@Bean
-	KeyEncryptor hinataKeyEncryptor(HinataProperties properties) {
-		return keyEncryptor(properties.getDataSecret());
+	private HinataMasterKey() {
 	}
 
 	static KeyEncryptor keyEncryptor(String secret) {

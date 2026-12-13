@@ -120,12 +120,28 @@ hinata:
   web-base-url: ${HINATA_WEB_BASE_URL:}
   # Key for secrets stored in the database (2FA secrets, SMTP/IMAP/SSO/LDAP/Git
   # provider passwords, Git tokens, the push gateway secret), encrypted with OpenFLE:
-  # Base64 of at least 32 bytes (openssl rand -base64 32). Required: the server does
-  # not start without it. Once set, it can't be removed or changed without making
-  # those values unreadable.
+  # Base64 of at least 32 bytes (openssl rand -base64 32). Required unless the master
+  # key lives in OpenBao (hinata.kms below); without either the server does not start.
+  # Once in use, it can't be removed or changed until every data key has moved to
+  # another master key.
   data-secret: ${HINATA_DATA_SECRET:}
+  # Where the master key for field encryption lives (HinataKeyService). local: derived from
+  # HINATA_DATA_SECRET. openbao: a key in OpenBao Transit. With both set, the data keys move
+  # to the one HINATA_KMS_PROVIDER names at startup.
+  kms:
+    provider: ${HINATA_KMS_PROVIDER:local}
+    address: ${HINATA_KMS_ADDRESS:}
+    ca-cert: ${HINATA_KMS_CA_CERT:}
+    transit-mount: ${HINATA_KMS_TRANSIT_MOUNT:transit}
+    key-name: ${HINATA_KMS_KEY_NAME:hinata}
+    auth: ${HINATA_KMS_AUTH:kubernetes}
+    role: ${HINATA_KMS_ROLE:hinata-server}
+    role-id: ${HINATA_KMS_ROLE_ID:}
+    secret-id-file: ${HINATA_KMS_SECRET_ID_FILE:}
+    token-file: ${HINATA_KMS_TOKEN_FILE:}
   jwt:
-    secret: ${HINATA_JWT_SECRET:change-me-change-me-change-me-change-me-change-me-change-me-1234}
+    # Required; the server does not start without it (openssl rand -base64 64).
+    secret: ${HINATA_JWT_SECRET:}
     access-token-seconds: ${HINATA_JWT_ACCESS_SECONDS:900}
     refresh-token-seconds: ${HINATA_JWT_REFRESH_SECONDS:1209600}
   rate-limit:
@@ -345,8 +361,8 @@ hinata:
     # waiting list any more; the planners fill the place themselves.
     waitlist-cutoff-minutes: ${HINATA_SHIFTS_WAITLIST_CUTOFF_MINUTES:120}
 
-# Field encryption (OpenFLE). The master key comes from hinata.data-secret
-# (HinataMasterKey). Plaintext is still read while installations that ran without
+# Field encryption (OpenFLE). The master key comes from hinata.data-secret or hinata.kms
+# (HinataKeyService). Plaintext is still read while installations that ran without
 # HINATA_DATA_SECRET are carried over; the migration encrypts it at startup.
 openfle:
   plaintext-read: accept

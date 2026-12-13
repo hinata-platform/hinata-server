@@ -377,9 +377,8 @@ public class HinataProperties {
 	@Getter
 	@Setter
 	public static class Jwt {
-		/** HS512 secret, minimum 64 characters. MUST be overridden in production. */
-		@Size(min = 64, message = "hinata.jwt.secret must be at least 64 characters")
-		private String secret = "change-me-change-me-change-me-change-me-change-me-change-me-1234";
+		/** HS512 secret of at least 64 bytes, from HINATA_JWT_SECRET; checked by JwtSecretCheck. */
+		private String secret;
 		@Min(60)
 		private long accessTokenSeconds = 900;
 		@Min(300)

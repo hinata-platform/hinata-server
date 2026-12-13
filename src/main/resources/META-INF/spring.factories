@@ -1,0 +1,3 @@
+org.springframework.boot.EnvironmentPostProcessor=\
+  com.ahmadre.hinata.crypto.HinataKeyService,\
+  com.ahmadre.hinata.config.JwtSecretCheck
