@@ -163,6 +163,7 @@ the app's admin area; changes apply **without restart**.
 | --- | --- |
 | `HINATA_BASE_URL` | Public URL (JWT issuer, SSO redirects) |
 | `HINATA_JWT_SECRET` | HS512 secret, ≥ 64 chars (required in production) |
+| `HINATA_DATA_SECRET` | Key for secrets stored in the database (2FA secrets, SMTP/IMAP/SSO/LDAP/Git provider passwords, the push gateway secret), AES-256-GCM. Base64 of at least 32 bytes: `openssl rand -base64 32`. Without it they are stored unencrypted. Once set, existing values are encrypted on the next start. **It can't be removed or changed afterwards without making those values unreadable**, so keep a copy with your backups. |
 | `HINATA_MONGODB_URI` | Mongo connection string |
 | `HINATA_SMTP_*` | Outbound mail (Mailpit in dev) |
 | `HINATA_STORAGE_PROVIDER` | Object storage backend: `s3` (default) or `azure` — see [Object storage](#️-object-storage) |
