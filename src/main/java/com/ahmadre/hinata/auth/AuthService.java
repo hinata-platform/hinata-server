@@ -13,11 +13,13 @@ import com.ahmadre.hinata.user.SsoAccounts;
 import com.ahmadre.hinata.user.User;
 import com.ahmadre.hinata.user.UserRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import java.util.Optional;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class AuthService {
@@ -35,6 +37,7 @@ public class AuthService {
 	private final AuditService audit;
 	private final AuthPolicy authPolicy;
 	private final org.springframework.security.oauth2.jwt.JwtDecoder jwtDecoder;
+	private final PasswordHashUpgrade hashUpgrade;
 
 	public record LoginResult(User user, TokenService.TokenPair tokens) {
 	}
@@ -62,6 +65,7 @@ public class AuthService {
 		}
 
 		Optional<User> resolved = localLogin(identifier, password);
+		boolean localPassword = resolved.isPresent();
 		boolean ownerTold = false;
 		if (resolved.isEmpty()) {
 			try {
@@ -101,6 +105,9 @@ public class AuthService {
 			throw refusal.get().refuse(user);
 		}
 		attempts.recordSuccess(identifier, ip);
+		if (localPassword) {
+			upgradePasswordHash(user, password);
+		}
 		if (user.isTotpEnabled()) {
 			// Credentials are valid but the session is only minted once the 2FA
 			// challenge is completed — LOGIN_SUCCESS is recorded there.
@@ -109,6 +116,16 @@ public class AuthService {
 		AuthOutcome outcome = new AuthOutcome(user, issueWithSession(user, ip, userAgent, ownerTold), null);
 		audit.event(AuditAction.LOGIN_SUCCESS).actor(user).ip(ip).userAgent(userAgent).log();
 		return outcome;
+	}
+
+	/** Moves an older hash to the current format; a failure here never fails the sign-in. */
+	private void upgradePasswordHash(User user, String password) {
+		try {
+			hashUpgrade.upgrade(user, password);
+		}
+		catch (RuntimeException ex) {
+			log.warn("Password hash upgrade skipped for user {}: {}", user.getId(), ex.getClass().getSimpleName());
+		}
 	}
 
 	/** Completes a 2FA login: verifies the TOTP (or a recovery code) + mints a session. */

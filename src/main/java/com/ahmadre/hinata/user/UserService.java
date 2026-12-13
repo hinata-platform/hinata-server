@@ -113,7 +113,7 @@ public class UserService {
 	 */
 	public static final int MIN_PASSWORD_LENGTH = 10;
 
-	/** The longest password BCrypt hashes, in UTF-8 bytes; an umlaut takes two, an emoji four. */
+	/** The longest password accepted, in UTF-8 bytes; an umlaut takes two, an emoji four. Kept at BCrypt's limit so older BCrypt hashes still match. */
 	static final int PASSWORD_MAX_BYTES = 72;
 
 	private final UserRepository users;
@@ -358,7 +358,7 @@ public class UserService {
 		if (rawPassword == null || rawPassword.length() < min) {
 			throw ApiException.badRequest("error.user.passwordTooShort", min);
 		}
-		// BCrypt reads this many bytes and refuses to hash a longer password.
+		// Older BCrypt hashes read only this many bytes, so the limit stays.
 		if (rawPassword.getBytes(StandardCharsets.UTF_8).length > PASSWORD_MAX_BYTES) {
 			throw ApiException.badRequest("error.user.passwordTooLong");
 		}

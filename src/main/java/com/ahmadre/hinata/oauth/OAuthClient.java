@@ -41,7 +41,7 @@ public class OAuthClient {
 	/** {@code none} (public + PKCE) or {@code client_secret_post} (confidential). */
 	private String tokenEndpointAuthMethod;
 
-	/** BCrypt hash of the client secret; null for public clients. Never serialized. */
+	/** Hash (Argon2id, older ones BCrypt) of the client secret; null for public clients. Never serialized. */
 	@JsonIgnore
 	private String clientSecretHash;
 

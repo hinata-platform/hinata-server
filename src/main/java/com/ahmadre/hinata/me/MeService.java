@@ -398,7 +398,7 @@ public class MeService {
 		Instant expiry(User user);
 	}
 
-	/** token = "{userId}.{secret}"; matches the stored bcrypt hash + expiry. */
+	/** token = "{userId}.{secret}"; matches the stored hash + expiry. */
 	private User resolveToken(String token, HashGetter hash, ExpiryGetter expiry, String errorKey) {
 		if (token == null || !token.contains(".")) {
 			throw ApiException.badRequest(errorKey);
