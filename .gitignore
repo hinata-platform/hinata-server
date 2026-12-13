@@ -41,6 +41,8 @@ build/
 !.env.example
 deploy/mongo-keyfile
 deploy/mongo-keyfile.*
+# OpenBao unseal key and TLS keys (deploy/openbao/setup.sh)
+deploy/openbao/secrets/
 # Firebase / Google service-account credentials (FCM push, Fastlane Play deploy)
 **/service-account*.json
 **/firebase-service-account*.json

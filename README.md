@@ -162,8 +162,9 @@ the app's admin area; changes apply **without restart**.
 | Variable | Purpose |
 | --- | --- |
 | `HINATA_BASE_URL` | Public URL (JWT issuer, SSO redirects) |
-| `HINATA_JWT_SECRET` | HS512 secret, ≥ 64 chars (required in production) |
-| `HINATA_DATA_SECRET` | Key for secrets stored in the database (2FA secrets, SMTP/IMAP/SSO/LDAP/Git provider passwords, the push gateway secret), AES-256-GCM. Base64 of at least 32 bytes: `openssl rand -base64 32`. Without it they are stored unencrypted. Once set, existing values are encrypted on the next start. **It can't be removed or changed afterwards without making those values unreadable**, so keep a copy with your backups. |
+| `HINATA_JWT_SECRET` | HS512 secret of at least 64 bytes: `openssl rand -base64 64`. Required: the server does not start without it. |
+| `HINATA_DATA_SECRET` | Master key for secrets stored in the database (2FA secrets, SMTP/IMAP/SSO/LDAP/Git provider passwords, the push gateway secret), AES-256-GCM. Base64 of at least 32 bytes: `openssl rand -base64 32`. The server needs this or a key service (`HINATA_KMS_*`), otherwise it does not start. **It can't be removed or changed afterwards without making those values unreadable**, unless the key service has taken over — see [Encryption keys](#-encryption-keys). |
+| `HINATA_KMS_*` | Key service for the master key (OpenBao Transit): `PROVIDER` (`local` or `openbao`), `ADDRESS`, `CA_CERT`, `TRANSIT_MOUNT`, `KEY_NAME`, `AUTH` (`approle`, `kubernetes` or `token`) and its settings — see [Encryption keys](#-encryption-keys) |
 | `HINATA_MONGODB_URI` | Mongo connection string |
 | `HINATA_SMTP_*` | Outbound mail (Mailpit in dev) |
 | `HINATA_STORAGE_PROVIDER` | Object storage backend: `s3` (default) or `azure` — see [Object storage](#️-object-storage) |
@@ -179,6 +180,46 @@ the app's admin area; changes apply **without restart**.
 | `HINATA_GIT_*` | Git integration OAuth apps, public API base &amp; token-encryption secret — see [Git integration](#-git-integration) |
 
 </details>
+
+---
+
+## 🔐 Encryption keys
+
+Secrets in the database are encrypted with data keys, and the data keys with a
+master key. The master key can come from one of three places:
+
+| Way | Set | Good for |
+| --- | --- | --- |
+| Key from the environment | `HINATA_DATA_SECRET` | Trying Hinata out, small installations |
+| Bundled OpenBao | `./deploy/openbao/setup.sh` (Compose) or `kms.openbao.enabled` (Helm) | Installations that want the master key out of the server's environment |
+| Your own OpenBao or Vault-compatible Transit | `HINATA_KMS_PROVIDER=openbao`, `HINATA_KMS_ADDRESS`, … | Operators who already run a key service |
+
+We recommend a key service: the master key then never leaves OpenBao, and
+Hinata only asks it to wrap and unwrap data keys.
+
+**Bundled OpenBao with Docker Compose.** Run once, next to `.env`:
+
+```bash
+./deploy/openbao/setup.sh
+docker compose up -d
+```
+
+The script creates OpenBao's unseal key and TLS certificate in
+`deploy/openbao/secrets/`, starts OpenBao (profile `kms`), sets up Transit, a
+policy that only allows wrapping and unwrapping with the key `hinata`, and an
+AppRole for the server, revokes the root token and adds the settings to `.env`.
+It prints a recovery key once: keep it offline. OpenBao unseals itself after a
+restart. Back up the volume `openbao-data` together with
+`deploy/openbao/secrets/unseal-1.key`, but keep the two copies apart: whoever has
+both can read the master key.
+
+**Moving over.** With both `HINATA_DATA_SECRET` and the key service set, the
+server wraps new data keys with OpenBao and moves the existing ones at the next
+start. Once that start is through, `HINATA_DATA_SECRET` can be removed. To go
+back, set `HINATA_KMS_PROVIDER=local` while both are still set.
+
+`./deploy/openbao/smoke-test.sh` runs the whole setup in a throwaway copy of the
+stack and checks it.
 
 ---
 
