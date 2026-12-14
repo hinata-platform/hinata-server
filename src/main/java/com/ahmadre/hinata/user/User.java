@@ -226,6 +226,20 @@ public class User {
 		return trustedImageSenders == null ? List.of() : trustedImageSenders;
 	}
 
+	/**
+	 * How this person last chose to look at each page (HP-39): a board's grouping, the issue
+	 * list's sort, the calendar's span. Keys and values are short words the app defines; see
+	 * {@code ViewPreferenceService}, which is the only writer and bounds both. Read back through
+	 * {@code GET /api/v1/me}, never serialized with the user. Absent in documents written before.
+	 */
+	@JsonIgnore
+	private Map<String, String> viewPreferences;
+
+	/** Never null: a person stored before HP-39 chose nothing yet. */
+	public Map<String, String> getViewPreferences() {
+		return viewPreferences == null ? Map.of() : viewPreferences;
+	}
+
 	private Instant totpEnabledAt;
 
 	// --- Notification preferences (matrix + master channel switches) ---------
