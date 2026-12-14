@@ -39,7 +39,6 @@ import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.aggregation.Aggregation;
 import org.springframework.data.mongodb.core.aggregation.AggregationOperation;
 import org.springframework.data.mongodb.core.aggregation.AggregationOptions;
-import org.springframework.data.mongodb.core.query.Collation;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
@@ -1490,31 +1489,65 @@ public class IssueService {
 				page, size, user);
 	}
 
-	/** Text columns compare as people read them: without regard to case or accents. */
-	private static final Collation BY_NAME =
-			Collation.of("en")
-					.strength(Collation.ComparisonLevel.secondary());
+	/** How long the aggregation behind one page in a computed order may take. */
+	static final java.time.Duration SORTED_PAGE_TIME = java.time.Duration.ofSeconds(5);
+
+	/** The deepest page the list serves; scrolling that far is a search waiting to happen. */
+	static final int PAGE_INDEX_MAX = 10_000;
 
 	/**
-	 * One page of issues in a computed order (HP-66), see {@link IssueListSort}. A stable
-	 * {@code _id} tiebreaker keeps pages from repeating or dropping a row when keys tie.
+	 * One page of issues in a computed order (HP-66), see {@link IssueListSort}. The aggregation
+	 * sorts only what the order needs and returns the page's ids; the issues are read by id and put
+	 * back in that order. A stable {@code _id} tiebreaker keeps pages from repeating or dropping a
+	 * row when keys tie.
+	 *
+	 * @throws ApiException 503 when the database gives up on the order within {@link #SORTED_PAGE_TIME}
 	 */
-	private List<Issue> sortedPage(Criteria where, IssueListSort.Order order, Pageable pageable) {
+	private List<Issue> sortedPage(Criteria where, IssueListSort.Order order, Pageable pageable,
+			List<Project> readable) {
 		List<AggregationOperation> stages = new ArrayList<>();
 		stages.add(Aggregation.match(where));
-		stages.addAll(IssueListSort.stages(order, Map.of(
-				"users", mongo.getCollectionName(User.class),
-				"projects", mongo.getCollectionName(Project.class),
-				"sprints", mongo.getCollectionName(Sprint.class))));
+		stages.addAll(IssueListSort.stages(order, new IssueListSort.Context(
+				Map.of("users", mongo.getCollectionName(User.class),
+						"projects", mongo.getCollectionName(Project.class),
+						"sprints", mongo.getCollectionName(Sprint.class)),
+				readable.stream().map(Project::getId).toList(),
+				workflowOrder(readable))));
 		stages.add(Aggregation.skip(pageable.getOffset()));
 		stages.add(Aggregation.limit(pageable.getPageSize()));
-		stages.add(IssueListSort.cleanup());
-		var options = AggregationOptions.builder()
-				.allowDiskUse(true);
-		if (IssueListSort.comparesText(order)) options.collation(BY_NAME);
-		var aggregation = Aggregation
-				.newAggregation(Issue.class, stages).withOptions(options.build());
-		return mongo.aggregate(aggregation, Issue.class).getMappedResults();
+		stages.add(IssueListSort.idsOnly());
+		var aggregation = Aggregation.newAggregation(Issue.class, stages)
+				.withOptions(AggregationOptions.builder().allowDiskUse(true).maxTime(SORTED_PAGE_TIME).build());
+		List<String> ids;
+		try {
+			ids = mongo.aggregate(aggregation, Issue.class, org.bson.Document.class).getMappedResults().stream()
+					.map(row -> String.valueOf(row.get("_id"))).toList();
+		}
+		catch (RuntimeException ex) {
+			for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
+				if (cause instanceof com.mongodb.MongoExecutionTimeoutException) {
+					throw new ApiException(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "error.issues.busy");
+				}
+			}
+			throw ex;
+		}
+		if (ids.isEmpty()) return List.of();
+		Map<String, Issue> byId = new HashMap<>();
+		for (Issue issue : mongo.find(Query.query(Criteria.where("_id").in(ids)), Issue.class)) {
+			byId.put(issue.getId(), issue);
+		}
+		return ids.stream().map(byId::get).filter(Objects::nonNull).toList();
+	}
+
+	/** The workflow states of [projects], upper case, each where the first project lists it. */
+	static List<String> workflowOrder(List<Project> projects) {
+		java.util.LinkedHashSet<String> states = new java.util.LinkedHashSet<>();
+		for (Project project : projects) {
+			for (String name : project.workflowStateNames()) {
+				if (name != null) states.add(name.toUpperCase(java.util.Locale.ROOT));
+			}
+		}
+		return List.copyOf(states);
 	}
 
 	/**
@@ -1553,9 +1586,10 @@ public class IssueService {
 		// project is deactivated, so its issues never surface anywhere — and to the
 		// projects the reader belongs to (A01). visibleTo already excludes archived
 		// projects, so it is exactly that scope.
-		List<String> scope = projects.visibleTo(user).stream().map(Project::getId).toList();
+		List<Project> visible = projects.visibleTo(user);
+		List<String> scope = visible.stream().map(Project::getId).toList();
 		IssueListSort.Order order = IssueListSort.parse(p.sort());
-		Pageable pageable = PageRequest.of(p.page(), Math.min(p.size(), 100),
+		Pageable pageable = PageRequest.of(Math.clamp(p.page(), 0, PAGE_INDEX_MAX), Math.min(p.size(), 100),
 				order.indexed() ? IssueListSort.indexedSort(order) : Sort.unsorted());
 		if (p.projectId() != null && !scope.contains(p.projectId())) {
 			return Page.empty(pageable);
@@ -1617,7 +1651,7 @@ public class IssueService {
 		long total = mongo.count(query, Issue.class);
 		List<Issue> found = order.indexed()
 				? mongo.find(query.with(pageable), Issue.class)
-				: sortedPage(where, order, pageable);
+				: sortedPage(where, order, pageable, visible);
 		List<Issue> content = viewedFrom(found, scope, user);
 		return new org.springframework.data.domain.PageImpl<>(content, pageable, total);
 	}

@@ -206,7 +206,8 @@ public class TimeReportService {
 		stages.add(stage("$facet", new Document("rows", List.of(
 						new Document("$sort", order),
 						new Document("$skip", pageable.getOffset()),
-						new Document("$limit", pageable.getPageSize())))
+						new Document("$limit", pageable.getPageSize()),
+						new Document("$unset", List.of(SORT_KEY, SORT_EMPTY, SORT_JOINED))))
 				.append("count", List.of(new Document("$count", "n")))));
 		Document facet = aggregate(stages).stream().findFirst().orElse(new Document());
 		List<Document> rows = facet.getList("rows", Document.class, List.of());
@@ -239,7 +240,7 @@ public class TimeReportService {
 		return new PageImpl<>(named.subList(from, to), pageable, named.size());
 	}
 
-	/** The temporary fields a label order adds; the facet's rows are read by name, so they stay unread. */
+	/** The temporary fields a label order adds; the page's rows drop them again. */
 	private static final String SORT_KEY = "_sortKey";
 	private static final String SORT_EMPTY = "_sortEmpty";
 	private static final String SORT_JOINED = "_sortJoined";

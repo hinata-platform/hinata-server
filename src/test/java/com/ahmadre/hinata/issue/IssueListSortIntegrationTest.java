@@ -141,6 +141,47 @@ class IssueListSortIntegrationTest {
 	}
 
 	@Test
+	void statusFollowsTheWorkflowNotTheAlphabet() {
+		save(1, i -> i.setState("Done"));
+		save(2, i -> i.setState("In Review"));
+		save(3, i -> i.setState("Open"));
+		save(4, i -> i.setState("in progress"));
+		save(5, i -> i.setState("Waiting"));
+
+		// Open, In Progress, In Parking, In Review, Done; a state no project knows goes last.
+		assertThat(keys("state_asc")).containsExactly("HIN-3", "HIN-4", "HIN-2", "HIN-1", "HIN-5");
+		assertThat(keys("state_desc")).containsExactly("HIN-5", "HIN-1", "HIN-2", "HIN-4", "HIN-3");
+	}
+
+	@Test
+	void nothingLoggedReadsAsEmptyAndComesLast() {
+		save(1, i -> i.setSpentMinutes(0));
+		save(2, i -> i.setSpentMinutes(90));
+		save(3, i -> i.setSpentMinutes(15));
+
+		assertThat(keys("spent_asc")).containsExactly("HIN-3", "HIN-2", "HIN-1");
+		assertThat(keys("spent_desc")).containsExactly("HIN-2", "HIN-3", "HIN-1");
+	}
+
+	@Test
+	void theSprintOfAnIssueOnlySharedWithTheReaderDoesNotPlaceIt() {
+		User owner = users.save(User.builder().username("owner").displayName("Owner").email("owner@example.test").build());
+		Project other = projects.save(Project.builder().key("OTH").name("Other")
+				.memberIds(new java.util.ArrayList<>(List.of(owner.getId()))).build());
+		Sprint hidden = mongo.save(Sprint.builder().name("Aaa hidden").boardId("other").build());
+		Sprint mine = mongo.save(Sprint.builder().name("Mmm mine").boardId("board").build());
+		save(1, i -> i.setSprintId(mine.getId()));
+		issues.save(Issue.builder().projectId(other.getId()).numberInProject(1).readableId("OTH-1")
+				.title("Shared").state("Open").reporterId(owner.getId()).sprintId(hidden.getId())
+				.participantIds(new java.util.ArrayList<>(List.of(reader.getId()))).build());
+
+		// Its sprint name would put it first; unreadable, it sorts with the issues without one.
+		assertThat(keys("sprint_asc")).containsExactly("HIN-1", "OTH-1");
+		assertThat(keys("project_asc")).containsExactly("HIN-1", "OTH-1");
+		assertThat(issueService.search(params("sprint_asc", 0, 25), reader).getContent().get(1).getSprintId()).isNull();
+	}
+
+	@Test
 	void theHistoricalTokensKeepTheirMeaning() {
 		Instant now = Instant.parse("2026-12-14T10:00:00Z");
 		save(1, i -> { });
