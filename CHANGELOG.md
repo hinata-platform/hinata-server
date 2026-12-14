@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
+- Push tokens of devices are stored encrypted and are still found by token
+  (OpenFLE 1.2.0, searchable fields). The first start encrypts the tokens
+  already stored. Update with old and new server never running at the same
+  time: the Helm chart and the Compose files already replace the instance
+- `HINATA_KMS_ROTATE_DATA_KEYS` also changes the key of the searchable fields,
+  in two steps. Until the server finishes on its own (about twice
+  `openfle.key-cache-ttl`, ten minutes by default), registering or removing a
+  push token answers 503 with `Retry-After`; sending pushes keeps working
 - **Breaking:** plaintext and the formats from before OpenFLE are no longer
   read in encrypted fields (`openfle.plaintext-read` is `reject`). Coming
   from 1.0.0, start a build of commit `eed6169` once first: it carries every

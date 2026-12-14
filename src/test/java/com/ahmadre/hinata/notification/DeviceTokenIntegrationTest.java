@@ -7,6 +7,9 @@ import com.ahmadre.hinata.timetracking.RunningTimer;
 import com.ahmadre.hinata.timetracking.TimeTrackingSettings;
 import com.ahmadre.hinata.timetracking.TimerLiveActivityPush;
 import com.ahmadre.hinata.user.UserService;
+import com.ahmadre.openfle.mongodb.FieldMigrator;
+import com.mongodb.client.MongoClient;
+import com.mongodb.client.MongoClients;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -73,6 +76,9 @@ class DeviceTokenIntegrationTest {
 
 	@Autowired
 	private MongoTemplate mongo;
+
+	@Autowired
+	private FieldMigrator migrator;
 	@MockitoSpyBean
 	private DeviceTokenRepository devices;
 	@Autowired
@@ -126,10 +132,14 @@ class DeviceTokenIntegrationTest {
 
 	@Test
 	void aTokenStoredBeforeKindsExistedLoadsAsAPushToken() {
-		// Exactly what a 1.x server wrote: no kind, no expiry, no activity.
-		mongo.getCollection("device_tokens").insertOne(new Document("userId", "user-1")
-				.append("token", "fcm-old").append("platform", "android")
-				.append("createdAt", new Date()).append("lastSeenAt", new Date()));
+		// Exactly what a 1.x server wrote: no kind, no expiry, no activity, the token in plaintext. It goes in past
+		// the application's client, which refuses plaintext in the token field, and the migration carries it over.
+		try (MongoClient raw = MongoClients.create(MONGO.getConnectionString())) {
+			raw.getDatabase(mongo.getDb().getName()).getCollection("device_tokens").insertOne(new Document("userId", "user-1")
+					.append("token", "fcm-old").append("platform", "android")
+					.append("createdAt", new Date()).append("lastSeenAt", new Date()));
+		}
+		migrator.run();
 
 		DeviceToken old = devices.findByToken("fcm-old").orElseThrow();
 

@@ -1,5 +1,6 @@
 package com.ahmadre.hinata.notification;
 
+import com.ahmadre.openfle.mongodb.EncryptedField;
 import lombok.Builder;
 import lombok.Data;
 import org.springframework.data.annotation.Id;
@@ -43,7 +44,12 @@ public class DeviceToken {
 	/** Found through the {@code user_kind} index, which starts with this field. */
 	private String userId;
 
+	/**
+	 * The push token. Encrypted so that the same token always gives the same stored bytes: the unique index and every
+	 * lookup by token work on the encrypted value.
+	 */
 	@Indexed(unique = true)
+	@EncryptedField(value = "deviceToken.token", queryable = true)
 	private String token;
 
 	/** "android" | "ios" | "macos" | "web" | "windows" — informational. */
