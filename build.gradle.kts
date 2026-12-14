@@ -36,7 +36,7 @@ val pdfboxVersion = "3.0.8"
 val poiVersion = "6.0.0"
 val springdocScalarVersion = "3.2.1"
 // OpenFLE encrypts the secret fields in MongoDB (TOTP secrets, passwords, tokens).
-val openfleVersion = "1.1.0"
+val openfleVersion = "1.2.0"
 // Spring AI provides the MCP (Model Context Protocol) server: it embeds the
 // official io.modelcontextprotocol Java SDK and auto-configures the WebMVC
 // Streamable-HTTP transport + @McpTool/@McpResource/@McpPrompt scanning. Spring
