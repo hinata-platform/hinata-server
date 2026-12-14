@@ -63,6 +63,8 @@ class ViewPreferencesIntegrationTest {
 	private PasswordEncoder passwords;
 	@Autowired
 	private ViewPreferenceService service;
+	@Autowired
+	private com.ahmadre.hinata.migration.ViewPreferenceBoardTopics boardTopics;
 
 	@LocalServerPort
 	private int port;
@@ -75,7 +77,7 @@ class ViewPreferencesIntegrationTest {
 
 	@BeforeEach
 	void seed() throws Exception {
-		for (String collection : List.of("users", "sessions")) {
+		for (String collection : List.of("users", "sessions", "migrations")) {
 			mongo.getCollection(collection).deleteMany(new Document());
 		}
 		lea = account("lea");
@@ -95,13 +97,13 @@ class ViewPreferencesIntegrationTest {
 	@Test
 	void aChoiceIsKeptAndComesBackWithTheAccount() throws Exception {
 		HttpResponse<String> saved = send("PATCH", "/api/v1/me/view-preferences", leaToken,
-				"{\"board:6b1d:grouping\":\"epic\",\"issues:sort\":\"priorityDesc\"}");
+				"{\"board:grouping\":\"epic\",\"issues:sort\":\"priorityDesc\"}");
 
 		assertThat(saved.statusCode()).as(saved.body()).isEqualTo(200);
-		assertThat(JSON.readTree(saved.body()).path("board:6b1d:grouping").asText()).isEqualTo("epic");
+		assertThat(JSON.readTree(saved.body()).path("board:grouping").asText()).isEqualTo("epic");
 
 		JsonNode me = JSON.readTree(send("GET", "/api/v1/me", leaToken, null).body());
-		assertThat(me.path("viewPreferences").path("board:6b1d:grouping").asText()).isEqualTo("epic");
+		assertThat(me.path("viewPreferences").path("board:grouping").asText()).isEqualTo("epic");
 		assertThat(me.path("viewPreferences").path("issues:sort").asText()).isEqualTo("priorityDesc");
 		JsonNode own = JSON.readTree(send("GET", "/api/v1/me/view-preferences", leaToken, null).body());
 		assertThat(own.path("issues:sort").asText()).isEqualTo("priorityDesc");
@@ -156,18 +158,18 @@ class ViewPreferencesIntegrationTest {
 	@Test
 	void newKeysPastTheBoundAreRefusedButAKnownOneStillChanges() throws Exception {
 		Map<String, String> full = new HashMap<>();
-		for (int i = 0; i < ViewPreferenceService.MAX_ENTRIES; i++) full.put("board:b" + i + ":grouping", "none");
+		for (int i = 0; i < ViewPreferenceService.MAX_ENTRIES; i++) full.put("page" + i + ":layout", "none");
 		mongo.updateFirst(Query.query(Criteria.where("_id").is(lea.getId())),
 				new Update().set("viewPreferences", full), User.class);
 
 		HttpResponse<String> refused = send("PATCH", "/api/v1/me/view-preferences", leaToken,
 				"{\"gantt:zoom\":\"month\"}");
 		HttpResponse<String> changed = send("PATCH", "/api/v1/me/view-preferences", leaToken,
-				"{\"board:b1:grouping\":\"epic\"}");
+				"{\"page1:layout\":\"epic\"}");
 
 		assertThat(refused.statusCode()).isEqualTo(409);
 		assertThat(changed.statusCode()).isEqualTo(200);
-		assertThat(JSON.readTree(changed.body()).path("board:b1:grouping").asText()).isEqualTo("epic");
+		assertThat(JSON.readTree(changed.body()).path("page1:layout").asText()).isEqualTo("epic");
 	}
 
 	@Test
@@ -175,7 +177,7 @@ class ViewPreferencesIntegrationTest {
 		// The request's own copy of the account is empty; the document filled up meanwhile.
 		User stale = users.findById(lea.getId()).orElseThrow();
 		Map<String, String> full = new HashMap<>();
-		for (int i = 0; i < ViewPreferenceService.MAX_ENTRIES; i++) full.put("board:b" + i + ":grouping", "none");
+		for (int i = 0; i < ViewPreferenceService.MAX_ENTRIES; i++) full.put("page" + i + ":layout", "none");
 		mongo.updateFirst(Query.query(Criteria.where("_id").is(lea.getId())),
 				new Update().set("viewPreferences", full), User.class);
 
@@ -208,6 +210,144 @@ class ViewPreferencesIntegrationTest {
 	void anAnonymousCallerIsTurnedAway() throws Exception {
 		assertThat(send("PATCH", "/api/v1/me/view-preferences", null, "{\"gantt:zoom\":\"month\"}").statusCode())
 				.isEqualTo(401);
+	}
+
+	@Test
+	void aRequestThatForgetsAsManyAsItAddsPassesAtTheBound() throws Exception {
+		fill(lea);
+
+		HttpResponse<String> swapped = send("PATCH", "/api/v1/me/view-preferences", leaToken,
+				"{\"page0:layout\":null,\"gantt:zoom\":\"month\"}");
+
+		assertThat(swapped.statusCode()).as(swapped.body()).isEqualTo(200);
+		assertThat(users.findById(lea.getId()).orElseThrow().getViewPreferences())
+				.hasSize(ViewPreferenceService.MAX_ENTRIES).containsEntry("gantt:zoom", "month")
+				.doesNotContainKey("page0:layout");
+	}
+
+	@Test
+	void forgettingAKeyTheAccountDoesNotHoldMakesNoRoom() {
+		// The request's own copy of the account is empty: only the document as it is counts.
+		User stale = users.findById(lea.getId()).orElseThrow();
+		fill(lea);
+
+		Map<String, String> notHeld = new HashMap<>(Map.of("gantt:zoom", "month"));
+		notHeld.put("page999:layout", null);
+		assertThat(org.assertj.core.api.Assertions.catchThrowable(() -> service.apply(stale, notHeld)))
+				.isInstanceOf(com.ahmadre.hinata.common.ApiException.class);
+		Map<String, String> swapped = new HashMap<>(Map.of("gantt:zoom", "month"));
+		swapped.put("page0:layout", null);
+		assertThat(service.apply(stale, swapped)).hasSize(ViewPreferenceService.MAX_ENTRIES)
+				.containsEntry("gantt:zoom", "month");
+	}
+
+	@Test
+	void aBoardChoiceAnOlderAppNamesByItsBoardIsKeptPerTopicAndComesBack() throws Exception {
+		HttpResponse<String> chosen = send("PATCH", "/api/v1/me/view-preferences", leaToken,
+				"{\"board:b1:grouping\":\"epic\"}");
+
+		assertThat(chosen.statusCode()).as(chosen.body()).isEqualTo(200);
+		assertThat(users.findById(lea.getId()).orElseThrow().getViewPreferences())
+				.containsExactly(Map.entry("board:grouping", "epic"));
+		// The app reads the answer as what the account holds: its own key is in it.
+		JsonNode answer = JSON.readTree(chosen.body());
+		assertThat(answer.path("board:b1:grouping").asText()).isEqualTo("epic");
+		assertThat(answer.path("board:grouping").asText()).isEqualTo("epic");
+
+		send("PATCH", "/api/v1/me/view-preferences", leaToken, "{\"board:b2:grouping\":null}");
+		assertThat(users.findById(lea.getId()).orElseThrow().getViewPreferences()).isEmpty();
+	}
+
+	@Test
+	void twoBoardsChoicesOfOneRequestLeaveTheLaterOne() {
+		Map<String, String> burst = new java.util.LinkedHashMap<>();
+		burst.put("board:b1:view", "timeline");
+		burst.put("board:b2:view", null);
+		burst.put("board:b3:view", "board");
+
+		service.apply(lea, burst);
+
+		assertThat(users.findById(lea.getId()).orElseThrow().getViewPreferences())
+				.containsExactly(Map.entry("board:view", "board"));
+	}
+
+	@Test
+	void theUpdateKeepsTheBoardChoicesOncePerTopic() {
+		Map<String, String> held = new HashMap<>();
+		held.put("board:a:grouping", "epic");
+		held.put("board:b:grouping", "epic");
+		held.put("board:c:grouping", "assignee");
+		held.put("board:a:view", "timeline");
+		held.put("board:sprintTab", "planning");
+		held.put("board:x:sprintTab", "insights");
+		held.put("gantt:zoom", "month");
+		mongo.updateFirst(Query.query(Criteria.where("_id").is(lea.getId())),
+				new Update().set("viewPreferences", held), User.class);
+		User otto = users.findByUsernameIgnoreCase("otto").orElseThrow();
+		service.apply(otto, Map.of("issues:sort", "keyAsc"));
+
+		boardTopics.run(null);
+
+		// The most boards' grouping; the view of the one board; the topic already held stays.
+		assertThat(users.findById(lea.getId()).orElseThrow().getViewPreferences()).isEqualTo(Map.of(
+				"board:grouping", "epic", "board:view", "timeline", "board:sprintTab", "planning",
+				"gantt:zoom", "month"));
+		assertThat(users.findById(otto.getId()).orElseThrow().getViewPreferences())
+				.isEqualTo(Map.of("issues:sort", "keyAsc"));
+	}
+
+	@Test
+	void writingATopicForgetsItsEntriesPerBoardLeftOnTheAccount() {
+		Map<String, String> held = new HashMap<>(Map.of("board:a:grouping", "epic", "board:b:grouping",
+				"assignee", "board:a:view", "timeline"));
+		mongo.updateFirst(Query.query(Criteria.where("_id").is(lea.getId())),
+				new Update().set("viewPreferences", held), User.class);
+		User stale = users.findById(lea.getId()).orElseThrow();
+
+		service.apply(stale, Map.of("board:grouping", "subtask"));
+
+		assertThat(users.findById(lea.getId()).orElseThrow().getViewPreferences()).isEqualTo(Map.of(
+				"board:grouping", "subtask", "board:a:view", "timeline"));
+	}
+
+	@Test
+	void anAccountPastTheBoundStillChangesWhatItHoldsButAddsNothing() {
+		Map<String, String> over = new HashMap<>();
+		for (int i = 0; i < ViewPreferenceService.MAX_ENTRIES + 5; i++) over.put("page" + i + ":layout", "none");
+		mongo.updateFirst(Query.query(Criteria.where("_id").is(lea.getId())),
+				new Update().set("viewPreferences", over), User.class);
+		User held = users.findById(lea.getId()).orElseThrow();
+
+		assertThat(service.apply(held, Map.of("page3:layout", "epic"))).containsEntry("page3:layout", "epic");
+		assertThat(org.assertj.core.api.Assertions.catchThrowable(
+				() -> service.apply(held, Map.of("gantt:zoom", "month"))))
+				.isInstanceOf(com.ahmadre.hinata.common.ApiException.class);
+	}
+
+	@Test
+	void theUpdateBreaksATieByTheSmallerNameSkipsWhatIsNoWordAndRunsOnce() {
+		Document held = new Document("board:a:grouping", "epic").append("board:b:grouping", "assignee")
+				.append("board:c:view", 7).append("issues:sort", "keyAsc");
+		mongo.getCollection("users").updateOne(new Document("_id", new org.bson.types.ObjectId(lea.getId())),
+				new Document("$set", new Document("viewPreferences", held)));
+
+		boardTopics.run(null);
+		assertThat(users.findById(lea.getId()).orElseThrow().getViewPreferences())
+				.isEqualTo(Map.of("board:grouping", "assignee", "issues:sort", "keyAsc"));
+
+		// A second start finds the marker and leaves a key per board written meanwhile alone.
+		mongo.updateFirst(Query.query(Criteria.where("_id").is(lea.getId())),
+				new Update().set("viewPreferences.board:d:view", "timeline"), User.class);
+		boardTopics.run(null);
+		assertThat(users.findById(lea.getId()).orElseThrow().getViewPreferences())
+				.containsEntry("board:d:view", "timeline");
+	}
+
+	private void fill(User account) {
+		Map<String, String> full = new HashMap<>();
+		for (int i = 0; i < ViewPreferenceService.MAX_ENTRIES; i++) full.put("page" + i + ":layout", "none");
+		mongo.updateFirst(Query.query(Criteria.where("_id").is(account.getId())),
+				new Update().set("viewPreferences", full), User.class);
 	}
 
 	private User account(String name) {
