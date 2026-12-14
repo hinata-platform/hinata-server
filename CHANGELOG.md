@@ -8,28 +8,26 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 - **Breaking:** plaintext and the formats from before OpenFLE are no longer
-  read in encrypted fields (`openfle.plaintext-read` is `reject`). Upgrade
-  through the previous version first: it carried every value over at its
-  first start
+  read in encrypted fields (`openfle.plaintext-read` is `reject`). Coming
+  from 1.0.0, start a build of commit `eed6169` once first: it carries every
+  stored value over at its first start
 - `HINATA_KMS_ROTATE_DATA_KEYS` rotates every data key once: set it to a new
   label (for example the date), and the next start makes new data keys,
   encrypts the stored values again and deletes the old keys. A label that ran
   before is skipped
+- **Breaking:** the server no longer starts without a master key for the
+  secrets it stores in MongoDB. Set `HINATA_DATA_SECRET` (Base64 of 32 bytes)
+  or a key service (`HINATA_KMS_*`)
+- **Breaking:** the server no longer starts without `HINATA_JWT_SECRET`, with
+  the old example value, or with fewer than 64 bytes. The built-in default is
+  gone
+- Field encryption now uses OpenFLE: every value is encrypted with a data key,
+  and the data keys are wrapped with the master key
 
 ### Removed
 - `HINATA_GIT_TOKEN_SECRET` and the token secret in the admin area. Git tokens
   and webhook secrets are protected by the field encryption like every other
   stored secret
-- **Breaking:** the server no longer starts without a master key for the
-  secrets it stores in MongoDB. Set `HINATA_DATA_SECRET` (Base64 of 32 bytes)
-  or a key service (`HINATA_KMS_*`). Values stored unencrypted before are
-  encrypted at the next start
-- **Breaking:** the server no longer starts without `HINATA_JWT_SECRET`, with
-  the old example value, or with fewer than 64 bytes. The built-in default is
-  gone
-- Field encryption now uses OpenFLE: every value is encrypted with a data key,
-  and the data keys are wrapped with the master key. Existing values are
-  converted at the next start
 
 ### Added
 - OpenBao Transit as key service for the master key
