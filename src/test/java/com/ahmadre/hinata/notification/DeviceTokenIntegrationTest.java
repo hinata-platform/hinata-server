@@ -7,9 +7,6 @@ import com.ahmadre.hinata.timetracking.RunningTimer;
 import com.ahmadre.hinata.timetracking.TimeTrackingSettings;
 import com.ahmadre.hinata.timetracking.TimerLiveActivityPush;
 import com.ahmadre.hinata.user.UserService;
-import com.ahmadre.openfle.mongodb.FieldMigrator;
-import com.mongodb.client.MongoClient;
-import com.mongodb.client.MongoClients;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,7 +27,6 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -77,8 +73,6 @@ class DeviceTokenIntegrationTest {
 	@Autowired
 	private MongoTemplate mongo;
 
-	@Autowired
-	private FieldMigrator migrator;
 	@MockitoSpyBean
 	private DeviceTokenRepository devices;
 	@Autowired
@@ -132,14 +126,13 @@ class DeviceTokenIntegrationTest {
 
 	@Test
 	void aTokenStoredBeforeKindsExistedLoadsAsAPushToken() {
-		// Exactly what a 1.x server wrote: no kind, no expiry, no activity, the token in plaintext. It goes in past
-		// the application's client, which refuses plaintext in the token field, and the migration carries it over.
-		try (MongoClient raw = MongoClients.create(MONGO.getConnectionString())) {
-			raw.getDatabase(mongo.getDb().getName()).getCollection("device_tokens").insertOne(new Document("userId", "user-1")
-					.append("token", "fcm-old").append("platform", "android")
-					.append("createdAt", new Date()).append("lastSeenAt", new Date()));
-		}
-		migrator.run();
+		// What a 1.x server wrote, once its token was carried over into the encrypted form: no kind, no expiry, no
+		// activity.
+		devices.save(DeviceToken.builder().id("old").userId("user-1").token("fcm-old").platform("android")
+				.createdAt(Instant.now()).lastSeenAt(Instant.now()).build());
+		mongo.getCollection("device_tokens").updateOne(new Document("_id", "old"), new Document("$unset",
+				new Document("kind", "").append("expiresAt", "").append("activityId", "").append("fcmToken", "")
+						.append("contentKey", "")));
 
 		DeviceToken old = devices.findByToken("fcm-old").orElseThrow();
 
