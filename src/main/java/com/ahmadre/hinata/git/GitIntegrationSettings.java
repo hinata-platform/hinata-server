@@ -11,23 +11,12 @@ import org.springframework.stereotype.Component;
  * administrator's runtime overrides (stored on {@link ServerSettings}) take
  * precedence over the environment-driven {@link HinataProperties.GitIntegration}
  * defaults — the same DB-overrides-ENV pattern the {@code /meta} app settings
- * use. Every consumer (OAuth flow in {@link GitService}, token encryption in
- * {@link TokenCipher}, and the admin status readout) reads through here so there
- * is a single source of truth.
+ * use. Every consumer (OAuth flow in {@link GitService} and the admin status
+ * readout) reads through here so there is a single source of truth.
  */
 @Component
 @RequiredArgsConstructor
 public class GitIntegrationSettings {
-
-	/**
-	 * The placeholder older servers encrypted with when no secret was set. It is in the
-	 * public source, so it never counts as configured and nothing new is encrypted with
-	 * it; {@link TokenCipher} only still reads values written under it.
-	 */
-	static final String DEFAULT_TOKEN_SECRET = "change-me-change-me-change-me-git-tokens";
-
-	/** The shortest token secret accepted: 32 characters. */
-	static final int MIN_TOKEN_SECRET_LENGTH = 32;
 
 	private final SettingsService settings;
 	private final HinataProperties properties;
@@ -60,10 +49,6 @@ public class GitIntegrationSettings {
 		return resolve(db().getWebhookBaseUrl(), env().getWebhookBaseUrl());
 	}
 
-	public String tokenSecret() {
-		return resolve(db().getTokenSecret(), env().getTokenSecret());
-	}
-
 	public String clientId(String provider) {
 		return switch (provider) {
 			case "github" -> githubClientId();
@@ -88,13 +73,6 @@ public class GitIntegrationSettings {
 	 */
 	public boolean configured(String provider) {
 		return !isBlank(clientId(provider)) && !isBlank(clientSecret(provider));
-	}
-
-	/** Whether a real token secret is in effect: set, not the placeholder, at least 32 characters. */
-	public boolean tokenSecretConfigured() {
-		String secret = tokenSecret();
-		return !isBlank(secret) && !DEFAULT_TOKEN_SECRET.equals(secret)
-				&& secret.length() >= MIN_TOKEN_SECRET_LENGTH;
 	}
 
 	/**

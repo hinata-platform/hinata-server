@@ -188,7 +188,6 @@ public class AdminSettingsController {
 		git.setGithubConfigured(gitConfig.configured("github"));
 		git.setGitlabConfigured(gitConfig.configured("gitlab"));
 		git.setBitbucketConfigured(gitConfig.configured("bitbucket"));
-		git.setTokenSecretConfigured(gitConfig.tokenSecretConfigured());
 	}
 
 	/**
@@ -351,9 +350,6 @@ public class AdminSettingsController {
 		}
 		if (isBlank(git.getBitbucketClientSecret())) {
 			git.setBitbucketClientSecret(curGit.getBitbucketClientSecret());
-		}
-		if (isBlank(git.getTokenSecret())) {
-			git.setTokenSecret(curGit.getTokenSecret());
 		}
 	}
 

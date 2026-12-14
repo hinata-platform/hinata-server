@@ -451,10 +451,6 @@ public class ServerSettings {
 		private String bitbucketClientSecret;
 		/** Public base URL provider webhooks POST to (e.g. https://…/api/v1). */
 		private String webhookBaseUrl;
-		/** Key for Git secrets stored at rest, at least 32 characters; overrides HINATA_GIT_TOKEN_SECRET. */
-		@JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
-		@EncryptedField("settings.gitIntegration.tokenSecret")
-		private String tokenSecret;
 
 		// ── Derived, read-only status (never persisted) ───────────────────────
 		/** Effective GitHub app has both a client id and secret → real OAuth. */
@@ -467,10 +463,13 @@ public class ServerSettings {
 		@Transient
 		@JsonProperty(access = JsonProperty.Access.READ_ONLY)
 		private boolean bitbucketConfigured;
-		/** A non-default token secret is in effect (tokens are protected). */
+		/**
+		 * Always {@code true}: Git secrets are protected by the field encryption and need no
+		 * secret of their own. Kept for app versions that still show the former token secret.
+		 */
 		@Transient
 		@JsonProperty(access = JsonProperty.Access.READ_ONLY)
-		private boolean tokenSecretConfigured;
+		private boolean tokenSecretConfigured = true;
 	}
 
 	/**
