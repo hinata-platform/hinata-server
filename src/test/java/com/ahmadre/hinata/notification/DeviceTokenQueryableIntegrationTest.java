@@ -126,16 +126,16 @@ class DeviceTokenQueryableIntegrationTest {
 	}
 
 	@Test
-	void plaintextTokenFromAnEarlierVersion_isCarriedOver_andFoundAfterwards() {
+	void plaintextTokenFromBeforeTheEncryption_isNoLongerReadOrCarriedOver() {
 		earlier.insert(new Document("_id", "d1").append("userId", "u1").append("token", "fcm-plain")
 				.append("platform", "android"), "device_tokens");
 
 		MigrationReport report = migrator.run();
 
-		assertThat(report.byField().get("deviceToken.token").converted()).isEqualTo(1);
-		assertThat(report.byField().get("deviceToken.token").failed()).isZero();
-		assertThat(raw("d1").get("token")).isInstanceOf(Binary.class);
-		assertThat(devices.findByToken("fcm-plain")).map(DeviceToken::getUserId).contains("u1");
+		assertThat(report.byField().get("deviceToken.token").converted()).isZero();
+		assertThat(report.byField().get("deviceToken.token").failed()).isEqualTo(1);
+		assertThat(raw("d1").get("token")).isEqualTo("fcm-plain");
+		assertThat(devices.findByToken("fcm-plain")).isEmpty();
 	}
 
 	private Document raw(String id) {
