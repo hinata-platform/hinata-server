@@ -3,19 +3,21 @@ package com.ahmadre.hinata.me;
 import com.ahmadre.hinata.common.ApiException;
 import com.ahmadre.hinata.user.User;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.bson.Document;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.data.mongodb.core.aggregation.ArrayOperators.Size;
-import org.springframework.data.mongodb.core.aggregation.ComparisonOperators;
-import org.springframework.data.mongodb.core.aggregation.ConditionalOperators;
-import org.springframework.data.mongodb.core.aggregation.ObjectOperators;
+import org.springframework.data.mongodb.core.aggregation.AggregationExpression;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
 
@@ -30,6 +32,10 @@ import java.util.regex.Pattern;
  * put back an older map; that costs a page layout, nothing more. Keys and values are short words
  * from a narrow alphabet: a key becomes a field path, so a dot or a dollar sign must never reach
  * the update, and a value is only ever a name the app knows.
+ *
+ * <p>A board's choices are keyed by its id ({@code board:<id>:…}), so they go with the board: the
+ * deletion of a board forgets them on every account ({@link #forgetBoards}). Without that, boards
+ * long gone would fill the bound below.
  */
 @Service
 @RequiredArgsConstructor
@@ -73,16 +79,17 @@ public class ViewPreferenceService {
 	 * @return every choice the person holds afterwards
 	 * @throws ApiException 400 {@code error.viewPreferences.invalid} for an empty request, too
 	 *                      many changes or a key or value outside its alphabet, 409
-	 *                      {@code error.viewPreferences.tooMany} when new keys would pass
-	 *                      {@link #MAX_ENTRIES}
+	 *                      {@code error.viewPreferences.tooMany} when the choices held afterwards
+	 *                      would pass {@link #MAX_ENTRIES}; keys the request forgets make room
+	 *                      for the ones it adds
 	 */
 	public Map<String, String> apply(User user, Map<String, String> changes) {
 		if (changes == null || changes.isEmpty() || changes.size() > MAX_CHANGES) {
 			throw ApiException.badRequest("error.viewPreferences.invalid");
 		}
 		Update update = new Update();
-		Map<String, String> held = user.getViewPreferences();
-		int added = 0;
+		List<String> setKeys = new ArrayList<>();
+		List<String> unsetKeys = new ArrayList<>();
 		for (Map.Entry<String, String> change : changes.entrySet()) {
 			String key = change.getKey();
 			String value = change.getValue();
@@ -91,22 +98,23 @@ public class ViewPreferenceService {
 			}
 			if (value == null) {
 				update.unset(FIELD + "." + key);
+				unsetKeys.add(key);
 			} else {
 				update.set(FIELD + "." + key, value);
-				if (!held.containsKey(key)) added++;
+				setKeys.add(key);
 			}
 		}
-		if (added > 0 && held.size() + added > MAX_ENTRIES) {
+		Set<String> heldAfter = new HashSet<>(user.getViewPreferences().keySet());
+		heldAfter.addAll(setKeys);
+		unsetKeys.forEach(heldAfter::remove);
+		if (heldAfter.size() > MAX_ENTRIES) {
 			throw ApiException.conflict("error.viewPreferences.tooMany", MAX_ENTRIES);
 		}
 		Criteria mine = Criteria.where("_id").is(user.getId());
-		if (added > 0) {
+		if (!setKeys.isEmpty()) {
 			// The bound is checked again by the update itself, against the document as it is
-			// then: requests racing past the check above can add at most one request's keys.
-			mine = mine.andOperator(Criteria.expr(ComparisonOperators.Lte.valueOf(
-					Size.lengthOfArray(ObjectOperators.ObjectToArray.valueOfToArray(
-							ConditionalOperators.ifNull(FIELD).then(new Document()))))
-					.lessThanEqualToValue(MAX_ENTRIES - added)));
+			// then: the request's copy of the account may be older than another device's write.
+			mine = mine.andOperator(Criteria.expr(sizeAfter(setKeys, unsetKeys)));
 		}
 		Query query = Query.query(mine);
 		// Only the map comes back: the rest of the user (and its encrypted fields) stays put.
@@ -121,6 +129,42 @@ public class ViewPreferenceService {
 			});
 		}
 		return after;
+	}
+
+	/**
+	 * Forgets the choices every account made on the boards [boardIds], which are gone. One update
+	 * over the accounts, writing only those that held such a choice.
+	 */
+	public void forgetBoards(Collection<String> boardIds) {
+		List<Document> outside = boardIds.stream()
+				.map(id -> new Document("$ne", List.of(new Document("$indexOfCP", List.of("$$this.k", new Document("$literal", boardPrefix(id)))), 0)))
+				.toList();
+		if (outside.isEmpty()) return;
+		Document entries = new Document("$objectToArray", new Document("$ifNull", List.of("$" + FIELD, new Document())));
+		Document kept = new Document("$filter", new Document("input", entries).append("cond", new Document("$and", outside)));
+		Document holdsOne = new Document("$expr",
+				new Document("$lt", List.of(new Document("$size", kept), new Document("$size", entries))));
+		mongo.getCollection(mongo.getCollectionName(User.class)).updateMany(holdsOne,
+				List.of(new Document("$set", new Document(FIELD, new Document("$arrayToObject", kept)))));
+	}
+
+	/** What every key of a board's choices starts with. */
+	public static String boardPrefix(String boardId) {
+		return "board:" + boardId + ":";
+	}
+
+	/**
+	 * Whether the account, as it is when the update runs, holds at most {@link #MAX_ENTRIES}
+	 * choices once [set] is set and [unset] forgotten: keys it already holds count once.
+	 */
+	private static AggregationExpression sizeAfter(List<String> set, List<String> unset) {
+		Document held = new Document("$map", new Document("input",
+				new Document("$objectToArray", new Document("$ifNull", List.of("$" + FIELD, new Document()))))
+				.append("in", "$$this.k"));
+		Document after = new Document("$setDifference", List.of(
+				new Document("$setUnion", List.of(held, new Document("$literal", set))),
+				new Document("$literal", unset)));
+		return context -> new Document("$lte", List.of(new Document("$size", after), MAX_ENTRIES));
 	}
 
 	static boolean validKey(String key) {

@@ -1,5 +1,6 @@
 package com.ahmadre.hinata.me;
 
+import com.ahmadre.hinata.board.AgileBoard;
 import com.ahmadre.hinata.common.TestMongo;
 import com.ahmadre.hinata.user.Role;
 import com.ahmadre.hinata.user.User;
@@ -63,6 +64,10 @@ class ViewPreferencesIntegrationTest {
 	private PasswordEncoder passwords;
 	@Autowired
 	private ViewPreferenceService service;
+	@Autowired
+	private com.ahmadre.hinata.deletion.DeletionService deletion;
+	@Autowired
+	private com.ahmadre.hinata.migration.ViewPreferenceBoardCleanup cleanup;
 
 	@LocalServerPort
 	private int port;
@@ -75,7 +80,7 @@ class ViewPreferencesIntegrationTest {
 
 	@BeforeEach
 	void seed() throws Exception {
-		for (String collection : List.of("users", "sessions")) {
+		for (String collection : List.of("users", "sessions", "agile_boards", "migrations")) {
 			mongo.getCollection(collection).deleteMany(new Document());
 		}
 		lea = account("lea");
@@ -208,6 +213,72 @@ class ViewPreferencesIntegrationTest {
 	void anAnonymousCallerIsTurnedAway() throws Exception {
 		assertThat(send("PATCH", "/api/v1/me/view-preferences", null, "{\"gantt:zoom\":\"month\"}").statusCode())
 				.isEqualTo(401);
+	}
+
+	@Test
+	void aRequestThatForgetsAsManyAsItAddsPassesAtTheBound() throws Exception {
+		fill(lea);
+
+		HttpResponse<String> swapped = send("PATCH", "/api/v1/me/view-preferences", leaToken,
+				"{\"board:b0:grouping\":null,\"gantt:zoom\":\"month\"}");
+
+		assertThat(swapped.statusCode()).as(swapped.body()).isEqualTo(200);
+		assertThat(users.findById(lea.getId()).orElseThrow().getViewPreferences())
+				.hasSize(ViewPreferenceService.MAX_ENTRIES).containsEntry("gantt:zoom", "month")
+				.doesNotContainKey("board:b0:grouping");
+	}
+
+	@Test
+	void forgettingAKeyTheAccountDoesNotHoldMakesNoRoom() {
+		// The request's own copy of the account is empty: only the document as it is counts.
+		User stale = users.findById(lea.getId()).orElseThrow();
+		fill(lea);
+
+		Map<String, String> notHeld = new HashMap<>(Map.of("gantt:zoom", "month"));
+		notHeld.put("board:none:view", null);
+		assertThat(org.assertj.core.api.Assertions.catchThrowable(() -> service.apply(stale, notHeld)))
+				.isInstanceOf(com.ahmadre.hinata.common.ApiException.class);
+		Map<String, String> swapped = new HashMap<>(Map.of("gantt:zoom", "month"));
+		swapped.put("board:b0:grouping", null);
+		assertThat(service.apply(stale, swapped)).hasSize(ViewPreferenceService.MAX_ENTRIES)
+				.containsEntry("gantt:zoom", "month");
+	}
+
+	@Test
+	void aDeletedBoardsChoicesGoFromEveryAccountAndNothingElseDoes() {
+		AgileBoard gone = mongo.save(AgileBoard.builder().name("Weg").build());
+		AgileBoard kept = mongo.save(AgileBoard.builder().name("Bleibt").build());
+		User otto = users.findByUsernameIgnoreCase("otto").orElseThrow();
+		service.apply(lea, Map.of("board:" + gone.getId() + ":view", "timeline",
+				"board:" + gone.getId() + ":grouping", "epic", "board:" + kept.getId() + ":view", "board",
+				"gantt:zoom", "month"));
+		service.apply(otto, Map.of("board:" + gone.getId() + ":sprintTab", "insights"));
+
+		deletion.deleteBoardNow(gone);
+
+		assertThat(users.findById(lea.getId()).orElseThrow().getViewPreferences()).containsOnlyKeys(
+				"board:" + kept.getId() + ":view", "gantt:zoom");
+		assertThat(users.findById(otto.getId()).orElseThrow().getViewPreferences()).isEmpty();
+	}
+
+	@Test
+	void theUpdateForgetsTheChoicesOfBoardsDeletedBeforeIt() {
+		AgileBoard kept = mongo.save(AgileBoard.builder().name("Bleibt").build());
+		String goneId = new org.bson.types.ObjectId().toHexString();
+		service.apply(lea, Map.of("board:" + goneId + ":view", "timeline", "board:" + kept.getId() + ":view",
+				"board", "issues:sort", "keyAsc"));
+
+		cleanup.run(null);
+
+		assertThat(users.findById(lea.getId()).orElseThrow().getViewPreferences()).containsOnlyKeys(
+				"board:" + kept.getId() + ":view", "issues:sort");
+	}
+
+	private void fill(User account) {
+		Map<String, String> full = new HashMap<>();
+		for (int i = 0; i < ViewPreferenceService.MAX_ENTRIES; i++) full.put("board:b" + i + ":grouping", "none");
+		mongo.updateFirst(Query.query(Criteria.where("_id").is(account.getId())),
+				new Update().set("viewPreferences", full), User.class);
 	}
 
 	private User account(String name) {
