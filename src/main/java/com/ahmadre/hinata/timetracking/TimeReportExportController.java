@@ -50,7 +50,7 @@ public class TimeReportExportController {
 	public void csv(@ModelAttribute TimeReportQuery query, HttpServletResponse response) throws IOException {
 		User viewer = currentUser.require();
 		TimeReportFilter filter = reports.filter(viewer, query);
-		try (TimeReportExport.Plan plan = exports.plan(viewer, filter, TimeReportService.GroupBy.PROJECT, null)) {
+		try (TimeReportExport.Plan plan = exports.plan(viewer, filter, TimeReportService.GroupBy.PROJECT, null, null)) {
 			headers(response, "text/csv", plan);
 			response.setCharacterEncoding(StandardCharsets.UTF_8.name());
 			exports.writeCsv(plan, words(null, filter), response.getOutputStream());
@@ -61,23 +61,24 @@ public class TimeReportExportController {
 	@GetMapping("/export.xlsx")
 	public void xlsx(@ModelAttribute TimeReportQuery query,
 			@RequestParam(defaultValue = "PROJECT") TimeReportService.GroupBy groupBy,
-			HttpServletResponse response) throws IOException {
-		document(query, groupBy, ExportFormat.XLSX, response);
+			@RequestParam(required = false) String sort, HttpServletResponse response) throws IOException {
+		document(query, groupBy, sort, ExportFormat.XLSX, response);
 	}
 
 	@Operation(summary = "The report as a PDF: totals, groups and entries")
 	@GetMapping("/export.pdf")
 	public void pdf(@ModelAttribute TimeReportQuery query,
 			@RequestParam(defaultValue = "PROJECT") TimeReportService.GroupBy groupBy,
-			HttpServletResponse response) throws IOException {
-		document(query, groupBy, ExportFormat.PDF, response);
+			@RequestParam(required = false) String sort, HttpServletResponse response) throws IOException {
+		document(query, groupBy, sort, ExportFormat.PDF, response);
 	}
 
-	private void document(TimeReportQuery query, TimeReportService.GroupBy groupBy, ExportFormat format,
-			HttpServletResponse response) throws IOException {
+	/** [sort] orders the groups as the summary does ({@code ?sort=} of the summary route). */
+	private void document(TimeReportQuery query, TimeReportService.GroupBy groupBy, String sort,
+			ExportFormat format, HttpServletResponse response) throws IOException {
 		User viewer = currentUser.require();
 		TimeReportFilter filter = reports.filter(viewer, query);
-		try (TimeReportExport.Plan plan = exports.plan(viewer, filter, groupBy, format)) {
+		try (TimeReportExport.Plan plan = exports.plan(viewer, filter, groupBy, sort, format)) {
 			headers(response, format.contentType(), plan);
 			exports.writeDocument(plan, format, words(format, filter), response.getOutputStream());
 		}
