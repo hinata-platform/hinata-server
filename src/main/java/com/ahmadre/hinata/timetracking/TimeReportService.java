@@ -31,6 +31,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.Date;
@@ -151,14 +152,20 @@ public class TimeReportService {
 	// --- summary ------------------------------------------------------------
 
 	public Summary summary(User viewer, TimeReportFilter filter, GroupBy groupBy, int page, int size) {
+		return summary(viewer, filter, groupBy, null, page, size);
+	}
+
+	/** The summary with its groups in the order [sort] names, see {@link ReportGroupSort}. */
+	public Summary summary(User viewer, TimeReportFilter filter, GroupBy groupBy, String sort, int page, int size) {
+		ReportGroupSort order = ReportGroupSort.parse(sort, groupBy);
 		TimeReportScope.Reach reach = scopes.of(viewer);
 		boolean people = groupBy.readsPeople() || filter.readsPeople();
 		Criteria criteria = criteria(reach, filter, people);
 		Pageable pageable = PageRequest.of(Math.clamp(page, 0, TimeTrackingService.PAGE_INDEX_MAX),
 				Math.clamp(size, 1, PAGE_MAX));
 		Page<Group> groups = groupBy == GroupBy.USER
-				? byName(criteria, filter, pageable)
-				: grouped(reach, criteria, filter, groupBy, pageable);
+				? byName(criteria, filter, pageable, order == null || order.ascending())
+				: grouped(reach, criteria, filter, groupBy, order, pageable);
 		return new Summary(totals(criteria, filter), groupBy, groups, reach.seesOthers());
 	}
 
@@ -178,12 +185,24 @@ public class TimeReportService {
 						number(row, "entries"));
 	}
 
-	/** One page of groups, sorted in the pipeline: buckets by date, everything else by size. */
+	/**
+	 * One page of groups, sorted in the pipeline: as [sort] names, or else buckets by date and
+	 * everything else by size.
+	 */
 	private Page<Group> grouped(TimeReportScope.Reach reach, Criteria criteria, TimeReportFilter filter,
-			GroupBy groupBy, Pageable pageable) {
+			GroupBy groupBy, ReportGroupSort sort, Pageable pageable) {
 		List<AggregationOperation> stages = groupStages(criteria, filter, groupBy);
-		Document order = groupBy.isTime() ? new Document("_id", 1)
-				: new Document("minutes", -1).append("_id", 1);
+		Document order;
+		if (sort == null) {
+			order = groupBy.isTime() ? new Document("_id", 1) : new Document("minutes", -1).append("_id", 1);
+		}
+		else if (sort.column() == ReportGroupSort.Column.LABEL) {
+			stages.addAll(labelKey(reach, groupBy));
+			order = new Document(SORT_EMPTY, 1).append(SORT_KEY, sort.ascending() ? 1 : -1).append("_id", 1);
+		}
+		else {
+			order = new Document(sort.figureField(), sort.ascending() ? 1 : -1).append("_id", 1);
+		}
 		stages.add(stage("$facet", new Document("rows", List.of(
 						new Document("$sort", order),
 						new Document("$skip", pageable.getOffset()),
@@ -201,7 +220,7 @@ public class TimeReportService {
 	 * they booked is a ranking nobody asked for (R10), so the pipeline only adds up, and the order
 	 * is settled here after the names are known.
 	 */
-	private Page<Group> byName(Criteria criteria, TimeReportFilter filter, Pageable pageable) {
+	private Page<Group> byName(Criteria criteria, TimeReportFilter filter, Pageable pageable, boolean ascending) {
 		List<AggregationOperation> stages = groupStages(criteria, filter, GroupBy.USER);
 		stages.add(stage("$limit", PEOPLE_GROUPS_MAX + 1));
 		List<Document> rows = aggregate(stages);
@@ -211,11 +230,77 @@ public class TimeReportService {
 		List<Group> named = new ArrayList<>(label(null, GroupBy.USER, rows));
 		Collator collator = Collator.getInstance(Locale.ENGLISH);
 		collator.setStrength(Collator.SECONDARY);
-		named.sort(Comparator.comparing((Group group) -> group.label() == null ? "￿" : group.label(), collator)
-				.thenComparing(group -> Objects.toString(group.key(), "")));
+		Comparator<Group> byLabel = Comparator.comparing((Group group) -> group.label() == null ? 1 : 0)
+				.thenComparing(group -> group.label() == null ? "" : group.label(),
+						ascending ? collator : collator.reversed());
+		named.sort(byLabel.thenComparing(group -> Objects.toString(group.key(), "")));
 		int from = (int) Math.min(pageable.getOffset(), named.size());
 		int to = Math.min(from + pageable.getPageSize(), named.size());
 		return new PageImpl<>(named.subList(from, to), pageable, named.size());
+	}
+
+	/** The temporary fields a label order adds; the facet's rows are read by name, so they stay unread. */
+	private static final String SORT_KEY = "_sortKey";
+	private static final String SORT_EMPTY = "_sortEmpty";
+	private static final String SORT_JOINED = "_sortJoined";
+
+	/**
+	 * The stages that give each group the name the list shows, in lower case, as {@code _sortKey},
+	 * and flag the groups without one so they sort last. A project's name and an issue's title are
+	 * project content: they order the list only where the reader reads the project, the same rule
+	 * {@link #label} shows them by, so the order gives away nothing the rows hide.
+	 */
+	private List<AggregationOperation> labelKey(TimeReportScope.Reach reach, GroupBy groupBy) {
+		List<AggregationOperation> stages = new ArrayList<>();
+		Object key = switch (groupBy) {
+			case PROJECT -> {
+				stages.add(stage("$lookup", byId(mongo.getCollectionName(Project.class), "$_id",
+						new Document("name", 1))));
+				yield readable(reach, "$_id", first("name"));
+			}
+			case ISSUE -> {
+				stages.add(stage("$lookup", byId(mongo.getCollectionName(Issue.class), "$_id",
+						new Document("title", 1).append("projectId", 1))));
+				yield readable(reach, first("projectId"), first("title"));
+			}
+			case TEAM -> {
+				stages.add(stage("$lookup", byId(mongo.getCollectionName(Team.class), "$_id",
+						new Document("name", 1))));
+				yield first("name");
+			}
+			case USER -> throw new IllegalStateException("people are ordered by byName");
+			default -> "$_id";
+		};
+		Object sortable = groupBy.isTime() ? key : new Document("$toLower", new Document("$ifNull", List.of(key, "")));
+		stages.add(stage("$addFields", new Document(SORT_KEY, sortable)
+				.append(SORT_EMPTY, new Document("$cond", List.of(
+						new Document("$in", List.of(new Document("$ifNull", Arrays.asList(key, null)),
+								Arrays.asList(null, ""))), 1, 0)))));
+		return stages;
+	}
+
+	/** A lookup of the one document of [from] whose id [ref] holds, as a string or an object id. */
+	private static Document byId(String from, Object ref, Document fields) {
+		Document asObjectId = new Document("$convert", new Document("input", "$$ref")
+				.append("to", "objectId").append("onError", "$$ref").append("onNull", null));
+		return new Document("from", from)
+				.append("let", new Document("ref", ref))
+				.append("pipeline", List.of(
+						new Document("$match", new Document("$expr", new Document("$eq", List.of("$_id", asObjectId)))),
+						new Document("$project", fields)))
+				.append("as", SORT_JOINED);
+	}
+
+	private static Document first(String field) {
+		return new Document("$arrayElemAt", List.of("$" + SORT_JOINED + "." + field, 0));
+	}
+
+	/** [value] where [reach] reads [projectId]'s content, else nothing. */
+	private static Object readable(TimeReportScope.Reach reach, Object projectId, Object value) {
+		return new Document("$cond", Arrays.asList(
+				new Document("$in", List.of(new Document("$ifNull", List.of(projectId, "")),
+						List.copyOf(reach.visibleProjects()))),
+				value, null));
 	}
 
 	private List<AggregationOperation> groupStages(Criteria criteria, TimeReportFilter filter, GroupBy groupBy) {

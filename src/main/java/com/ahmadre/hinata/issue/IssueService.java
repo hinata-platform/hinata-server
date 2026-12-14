@@ -36,6 +36,10 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.aggregation.Aggregation;
+import org.springframework.data.mongodb.core.aggregation.AggregationOperation;
+import org.springframework.data.mongodb.core.aggregation.AggregationOptions;
+import org.springframework.data.mongodb.core.query.Collation;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
@@ -1486,23 +1490,31 @@ public class IssueService {
 				page, size, user);
 	}
 
+	/** Text columns compare as people read them: without regard to case or accents. */
+	private static final Collation BY_NAME =
+			Collation.of("en")
+					.strength(Collation.ComparisonLevel.secondary());
+
 	/**
-	 * Maps a client sort key to a Mongo {@link Sort}. Only a whitelisted set of
-	 * fields is sortable (no arbitrary field injection). A stable {@code _id}
-	 * tiebreaker is appended so pagination stays deterministic when the primary
-	 * key ties (e.g. many issues touched in the same bulk update share an
-	 * {@code updatedAt}) — without it a row could repeat or vanish across page
-	 * boundaries. Unknown/blank keys fall back to newest-modified-first, the
-	 * historical default.
+	 * One page of issues in a computed order (HP-66), see {@link IssueListSort}. A stable
+	 * {@code _id} tiebreaker keeps pages from repeating or dropping a row when keys tie.
 	 */
-	private static Sort sortFor(String sort) {
-		Sort primary = switch (sort == null ? "" : sort) {
-			case "created" -> Sort.by(Sort.Direction.DESC, "createdAt");
-			case "created_asc" -> Sort.by(Sort.Direction.ASC, "createdAt");
-			case "updated_asc" -> Sort.by(Sort.Direction.ASC, "updatedAt");
-			default -> Sort.by(Sort.Direction.DESC, "updatedAt");
-		};
-		return primary.and(Sort.by(Sort.Direction.DESC, "_id"));
+	private List<Issue> sortedPage(Criteria where, IssueListSort.Order order, Pageable pageable) {
+		List<AggregationOperation> stages = new ArrayList<>();
+		stages.add(Aggregation.match(where));
+		stages.addAll(IssueListSort.stages(order, Map.of(
+				"users", mongo.getCollectionName(User.class),
+				"projects", mongo.getCollectionName(Project.class),
+				"sprints", mongo.getCollectionName(Sprint.class))));
+		stages.add(Aggregation.skip(pageable.getOffset()));
+		stages.add(Aggregation.limit(pageable.getPageSize()));
+		stages.add(IssueListSort.cleanup());
+		var options = AggregationOptions.builder()
+				.allowDiskUse(true);
+		if (IssueListSort.comparesText(order)) options.collation(BY_NAME);
+		var aggregation = Aggregation
+				.newAggregation(Issue.class, stages).withOptions(options.build());
+		return mongo.aggregate(aggregation, Issue.class).getMappedResults();
 	}
 
 	/**
@@ -1542,7 +1554,9 @@ public class IssueService {
 		// projects the reader belongs to (A01). visibleTo already excludes archived
 		// projects, so it is exactly that scope.
 		List<String> scope = projects.visibleTo(user).stream().map(Project::getId).toList();
-		Pageable pageable = PageRequest.of(p.page(), Math.min(p.size(), 100), sortFor(p.sort()));
+		IssueListSort.Order order = IssueListSort.parse(p.sort());
+		Pageable pageable = PageRequest.of(p.page(), Math.min(p.size(), 100),
+				order.indexed() ? IssueListSort.indexedSort(order) : Sort.unsorted());
 		if (p.projectId() != null && !scope.contains(p.projectId())) {
 			return Page.empty(pageable);
 		}
@@ -1596,11 +1610,15 @@ public class IssueService {
 					Criteria.where("title").regex(quoted, "i"),
 					Criteria.where("readableId").regex("^" + quoted, "i")));
 		}
-		Query query = Query.query(p.projectId() != null
+		Criteria where = p.projectId() != null
 				? new Criteria().andOperator(and(filters, Criteria.where("projectId").is(p.projectId())))
-				: inScope(filters, scope, user));
+				: inScope(filters, scope, user);
+		Query query = Query.query(where);
 		long total = mongo.count(query, Issue.class);
-		List<Issue> content = viewedFrom(mongo.find(query.with(pageable), Issue.class), scope, user);
+		List<Issue> found = order.indexed()
+				? mongo.find(query.with(pageable), Issue.class)
+				: sortedPage(where, order, pageable);
+		List<Issue> content = viewedFrom(found, scope, user);
 		return new org.springframework.data.domain.PageImpl<>(content, pageable, total);
 	}
 

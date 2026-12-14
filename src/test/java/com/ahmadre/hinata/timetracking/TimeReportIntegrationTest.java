@@ -288,6 +288,66 @@ class TimeReportIntegrationTest {
 				});
 	}
 
+	// --- the order of the groups (HP-66) -------------------------------------
+
+	@Test
+	void groupsRunByTheFigureOrTheNameTheReaderAsksFor() {
+		assertThat(keys(sorted(member, TimeReportService.GroupBy.PROJECT, "total_asc")))
+				.containsExactly(null, zeus.getId(), apollo.getId());
+		assertThat(keys(sorted(member, TimeReportService.GroupBy.PROJECT, "total_desc")))
+				.containsExactly(apollo.getId(), zeus.getId(), null);
+		// The member reads Apollo's name only: the groups without one come last either way.
+		assertThat(keys(sorted(member, TimeReportService.GroupBy.PROJECT, "label_asc")).getFirst())
+				.isEqualTo(apollo.getId());
+		assertThat(keys(sorted(member, TimeReportService.GroupBy.PROJECT, "label_desc")).getFirst())
+				.isEqualTo(apollo.getId());
+
+		entry(member, apollo, DAY.plusDays(1), 10);
+		assertThat(keys(sorted(member, TimeReportService.GroupBy.DAY, "label_desc")))
+				.containsExactly(DAY.plusDays(1).toString(), DAY.toString());
+	}
+
+	@Test
+	void namesTheReaderMayNotReadDoNotOrderTheGroups() {
+		// The organisation admin is in no project and reads no project's name: ordering by name
+		// must not give away how the hidden names run.
+		Project alpha = project("AAA", lead, lead);
+		entry(lead, alpha, DAY, 5);
+		rename(alpha, "Aardvark");
+		rename(apollo, "Zeppelin");
+		List<String> ascending = keys(sorted(admin, TimeReportService.GroupBy.PROJECT, "label_asc"));
+		List<String> descending = keys(sorted(admin, TimeReportService.GroupBy.PROJECT, "label_desc"));
+
+		assertThat(ascending).hasSize(4).isEqualTo(descending);
+		// The lead reads both names, and the order follows them.
+		assertThat(keys(sorted(lead, TimeReportService.GroupBy.PROJECT, "label_asc")))
+				.startsWith(alpha.getId(), apollo.getId());
+	}
+
+	@Test
+	void peopleAreOnlyEverOrderedByName() {
+		policy(block -> block.setLeadsSeeMemberEntries(true));
+
+		assertThat(labels(sorted(lead, TimeReportService.GroupBy.USER, "total_desc")))
+				.containsExactly("Lena Lead", "Mia Member");
+		assertThat(labels(sorted(lead, TimeReportService.GroupBy.USER, "label_desc")))
+				.containsExactly("Mia Member", "Lena Lead");
+	}
+
+	private void rename(Project project, String name) {
+		mongo.updateFirst(Query.query(org.springframework.data.mongodb.core.query.Criteria.where("_id")
+				.is(project.getId())), new org.springframework.data.mongodb.core.query.Update().set("name", name),
+				Project.class);
+	}
+
+	private TimeReportService.Summary sorted(User viewer, TimeReportService.GroupBy groupBy, String sort) {
+		return reports.summary(viewer, filter(Map.of()), groupBy, sort, 0, 50);
+	}
+
+	private static List<String> labels(TimeReportService.Summary summary) {
+		return summary.groups().getContent().stream().map(TimeReportService.Group::label).toList();
+	}
+
 	private List<TimeReportService.EntryRow> detailed(User viewer) {
 		return detailed(viewer, filter(Map.of()));
 	}
