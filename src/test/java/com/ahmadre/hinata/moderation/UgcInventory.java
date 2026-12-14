@@ -831,6 +831,9 @@ final class UgcInventory {
 			// A domain a person trusts with images (HIN-181): theirs alone, shown to nobody else.
 			entry("users.trustedImageSenders.domain", system()),
 			entry("users.username", content(ContentKind.PERSON)),
+			// How a person last looked at each page (HP-39): page and choice names from a fixed
+			// alphabet the app defines, never free text and shown to nobody else.
+			entry("users.viewPreferences", system()),
 			entry("work_items.activityType", reportedAsOther("time tracking and absences: seen by the person and those responsible for them")),
 			entry("work_items.calendarRef.recurrenceId", system()),
 			entry("work_items.calendarRef.subscriptionId", system()),
