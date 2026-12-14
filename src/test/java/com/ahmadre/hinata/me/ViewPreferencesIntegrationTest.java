@@ -61,6 +61,8 @@ class ViewPreferencesIntegrationTest {
 	private MongoTemplate mongo;
 	@Autowired
 	private PasswordEncoder passwords;
+	@Autowired
+	private ViewPreferenceService service;
 
 	@LocalServerPort
 	private int port;
@@ -166,6 +168,29 @@ class ViewPreferencesIntegrationTest {
 		assertThat(refused.statusCode()).isEqualTo(409);
 		assertThat(changed.statusCode()).isEqualTo(200);
 		assertThat(JSON.readTree(changed.body()).path("board:b1:grouping").asText()).isEqualTo("epic");
+	}
+
+	@Test
+	void theBoundHoldsAgainstARequestThatReadTheAccountBeforeAnotherFilledIt() {
+		// The request's own copy of the account is empty; the document filled up meanwhile.
+		User stale = users.findById(lea.getId()).orElseThrow();
+		Map<String, String> full = new HashMap<>();
+		for (int i = 0; i < ViewPreferenceService.MAX_ENTRIES; i++) full.put("board:b" + i + ":grouping", "none");
+		mongo.updateFirst(Query.query(Criteria.where("_id").is(lea.getId())),
+				new Update().set("viewPreferences", full), User.class);
+
+		assertThat(org.assertj.core.api.Assertions.catchThrowable(() -> service.apply(stale, Map.of("gantt:zoom", "month"))))
+				.isInstanceOf(com.ahmadre.hinata.common.ApiException.class);
+		assertThat(users.findById(lea.getId()).orElseThrow().getViewPreferences())
+				.hasSize(ViewPreferenceService.MAX_ENTRIES).doesNotContainKey("gantt:zoom");
+	}
+
+	@Test
+	void theAnswerCarriesTheMapAlone() {
+		Map<String, String> answer = service.apply(lea, Map.of("gantt:zoom", "month"));
+
+		assertThat(answer).containsExactly(Map.entry("gantt:zoom", "month"));
+		assertThat(users.findById(lea.getId()).orElseThrow().getEmail()).isEqualTo("lea@example.org");
 	}
 
 	@Test

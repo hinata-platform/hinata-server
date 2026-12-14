@@ -4,7 +4,12 @@ import com.ahmadre.hinata.common.ApiException;
 import com.ahmadre.hinata.user.User;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import org.bson.Document;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.aggregation.ArrayOperators.Size;
+import org.springframework.data.mongodb.core.aggregation.ComparisonOperators;
+import org.springframework.data.mongodb.core.aggregation.ConditionalOperators;
+import org.springframework.data.mongodb.core.aggregation.ObjectOperators;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
@@ -20,17 +25,21 @@ import java.util.regex.Pattern;
  * choices; the server keeps them so every device opens the way the person left it.
  *
  * <p>Every write is one atomic update of the person's own document, a {@code $set} or
- * {@code $unset} per key, so two devices changing two pages at once never lose each other's
- * choice. Keys and values are short words from a narrow alphabet: a key becomes a field path, so
- * a dot or a dollar sign must never reach the update, and a value is only ever a name the app
- * knows.
+ * {@code $unset} per key, so two writes of this endpoint changing two pages at once never lose
+ * each other's choice. A code path that saves the whole user document from an older read can still
+ * put back an older map; that costs a page layout, nothing more. Keys and values are short words
+ * from a narrow alphabet: a key becomes a field path, so a dot or a dollar sign must never reach
+ * the update, and a value is only ever a name the app knows.
  */
 @Service
 @RequiredArgsConstructor
 public class ViewPreferenceService {
 
-	/** Choices one person may hold: far above the pages there are, and a bound on the document. */
-	public static final int MAX_ENTRIES = 500;
+	/**
+	 * Choices one person may hold: well above the pages there are, and a bound on the document,
+	 * which every authenticated request reads.
+	 */
+	public static final int MAX_ENTRIES = 200;
 
 	/** Keys one request may change: a burst of switches, never the whole map. */
 	public static final int MAX_CHANGES = 50;
@@ -90,9 +99,28 @@ public class ViewPreferenceService {
 		if (added > 0 && held.size() + added > MAX_ENTRIES) {
 			throw ApiException.conflict("error.viewPreferences.tooMany", MAX_ENTRIES);
 		}
-		User saved = mongo.findAndModify(Query.query(Criteria.where("_id").is(user.getId())), update,
-				FindAndModifyOptions.options().returnNew(true), User.class);
-		return new TreeMap<>(saved == null ? Map.of() : saved.getViewPreferences());
+		Criteria mine = Criteria.where("_id").is(user.getId());
+		if (added > 0) {
+			// The bound is checked again by the update itself, against the document as it is
+			// then: requests racing past the check above can add at most one request's keys.
+			mine = mine.andOperator(Criteria.expr(ComparisonOperators.Lte.valueOf(
+					Size.lengthOfArray(ObjectOperators.ObjectToArray.valueOfToArray(
+							ConditionalOperators.ifNull(FIELD).then(new Document()))))
+					.lessThanEqualToValue(MAX_ENTRIES - added)));
+		}
+		Query query = Query.query(mine);
+		// Only the map comes back: the rest of the user (and its encrypted fields) stays put.
+		query.fields().include(FIELD);
+		Document saved = mongo.findAndModify(query, update, FindAndModifyOptions.options().returnNew(true),
+				Document.class, mongo.getCollectionName(User.class));
+		if (saved == null) throw ApiException.conflict("error.viewPreferences.tooMany", MAX_ENTRIES);
+		Map<String, String> after = new TreeMap<>();
+		if (saved.get(FIELD) instanceof Document map) {
+			map.forEach((key, value) -> {
+				if (value instanceof String text) after.put(key, text);
+			});
+		}
+		return after;
 	}
 
 	static boolean validKey(String key) {
