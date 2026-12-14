@@ -1,11 +1,15 @@
 package com.ahmadre.hinata.common;
 
+import com.ahmadre.openfle.core.FieldEncryptionException;
+import com.ahmadre.openfle.core.QueryableFieldNotReadyException;
+import com.ahmadre.openfle.core.key.KeyChangeInProgressException;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.MessageSource;
 import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -104,6 +108,23 @@ public class GlobalExceptionHandler {
 		String message = t(ex.getMessageKey(), ex.getArgs());
 		return ResponseEntity.status(ex.getStatus())
 				.body(ApiError.of(ex.getStatus(), message, null, ex.getDetails()));
+	}
+
+	/**
+	 * A searchable encrypted field is not writable while the data key of its scope
+	 * changes, and not searchable until every stored value is confirmed in the
+	 * searchable form after an upgrade. Both end on their own within minutes, so the
+	 * client is told to come back instead of seeing a server error. The log names
+	 * the field, never a value.
+	 */
+	@ExceptionHandler({KeyChangeInProgressException.class, QueryableFieldNotReadyException.class})
+	public ResponseEntity<ApiError> handleTryAgainShortly(FieldEncryptionException ex, HttpServletRequest request,
+			HttpServletResponse response) {
+		if (!allowJsonError(request, response)) return null;
+		log.warn("Request refused for now: {}", ex.getMessage());
+		return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+				.header(HttpHeaders.RETRY_AFTER, "60")
+				.body(ApiError.of(HttpStatus.SERVICE_UNAVAILABLE, t("error.tryAgainShortly"), null));
 	}
 
 	@ExceptionHandler(MethodArgumentNotValidException.class)
