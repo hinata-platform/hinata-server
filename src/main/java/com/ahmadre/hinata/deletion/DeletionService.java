@@ -12,7 +12,6 @@ import com.ahmadre.hinata.issue.IssueSearchText;
 import com.ahmadre.hinata.issue.IssueActivity;
 import com.ahmadre.hinata.issue.IssueComment;
 import com.ahmadre.hinata.issue.IssueRepository;
-import com.ahmadre.hinata.me.ViewPreferenceService;
 import com.ahmadre.hinata.project.Project;
 import com.ahmadre.hinata.project.ProjectAvatarService;
 import com.ahmadre.hinata.project.ProjectRepository;
@@ -100,7 +99,6 @@ public class DeletionService {
 	private final com.ahmadre.hinata.issue.IssueWatcherCleanup watcherCleanup;
 	private final List<ProjectDeletionHook> projectHooks;
 	private final ArticleService articleService;
-	private final ViewPreferenceService viewPreferences;
 
 	/** Deletes files and audio, or keeps what an open case still needs (HIN-169). */
 	private final com.ahmadre.hinata.storage.StoredObjects storedObjects;
@@ -302,7 +300,6 @@ public class DeletionService {
 		// 3. Delete the board itself.
 		progress.step("deletingBoard");
 		boards.deleteById(board.getId());
-		viewPreferences.forgetBoards(List.of(board.getId()));
 
 		return summary(Map.of(
 				"sprints", boardSprints.size(),
@@ -480,7 +477,7 @@ public class DeletionService {
 	private int cleanBoards(String pid, DeletionStream progress) {
 		List<AgileBoard> projectBoards = boards.findByProjectIdsContains(pid);
 		progress.progress("cleaningBoards", 0, projectBoards.size());
-		List<String> deleted = new ArrayList<>();
+		int deleted = 0;
 		int done = 0;
 		for (AgileBoard board : projectBoards) {
 			if (board.getProjectIds().size() <= 1) {
@@ -490,7 +487,7 @@ public class DeletionService {
 					forgetSprintBudgets(boardSprints);
 				}
 				boards.deleteById(board.getId());
-				deleted.add(board.getId());
+				deleted++;
 			}
 			else {
 				board.getProjectIds().remove(pid);
@@ -498,8 +495,7 @@ public class DeletionService {
 			}
 			progress.progress("cleaningBoards", ++done, projectBoards.size());
 		}
-		viewPreferences.forgetBoards(deleted);
-		return deleted.size();
+		return deleted;
 	}
 
 	/** Detaches the project from every team that owns it and from member access. */

@@ -54,7 +54,6 @@ class DeletionAvatarCleanupTest {
 				mock(StorageService.class), mock(MongoTemplate.class), mock(MessageSource.class),
 				mock(IssueWatcherCleanup.class), java.util.List.of(),
 				mock(com.ahmadre.hinata.article.ArticleService.class),
-				mock(com.ahmadre.hinata.me.ViewPreferenceService.class),
 				mock(com.ahmadre.hinata.storage.StoredObjects.class));
 	}
 

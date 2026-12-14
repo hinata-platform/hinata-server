@@ -13,12 +13,13 @@ import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -33,9 +34,10 @@ import java.util.regex.Pattern;
  * from a narrow alphabet: a key becomes a field path, so a dot or a dollar sign must never reach
  * the update, and a value is only ever a name the app knows.
  *
- * <p>A board's choices are keyed by its id ({@code board:<id>:…}), so they go with the board: the
- * deletion of a board forgets them on every account ({@link #forgetBoards}). Without that, boards
- * long gone would fill the bound below.
+ * <p>A board choice holds for every board: one key per topic ({@code board:grouping},
+ * {@code board:view}, {@code board:sprintTab}). Apps before 11.3.1 name a board's choice by the
+ * board ({@code board:<id>:grouping}); such a write is kept under the topic's key, so no account
+ * gathers an entry per board again. See {@link #topicKey}.
  */
 @Service
 @RequiredArgsConstructor
@@ -57,6 +59,9 @@ public class ViewPreferenceService {
 	static final Pattern KEY = Pattern.compile("[a-z][A-Za-z0-9]*(?:[:_-][A-Za-z0-9]+)*");
 
 	static final int MAX_KEY_LENGTH = 96;
+
+	/** A board choice named by its board, as apps before 11.3.1 write it: its topic. */
+	public static final Pattern PER_BOARD = Pattern.compile("board:[A-Za-z0-9_-]+:([A-Za-z0-9]+)");
 
 	/** A choice the app knows by name: {@code epic}, {@code updatedDesc}, {@code month}. */
 	static final Pattern VALUE = Pattern.compile("[A-Za-z0-9_-]+");
@@ -87,15 +92,20 @@ public class ViewPreferenceService {
 		if (changes == null || changes.isEmpty() || changes.size() > MAX_CHANGES) {
 			throw ApiException.badRequest("error.viewPreferences.invalid");
 		}
+		// Validated as sent, kept under the topic's key; two boards' choices of one request that
+		// land on one key leave the later one.
+		Map<String, String> kept = new LinkedHashMap<>();
+		for (Map.Entry<String, String> change : changes.entrySet()) {
+			String value = change.getValue();
+			if (!validKey(change.getKey()) || (value != null && !validValue(value))) {
+				throw ApiException.badRequest("error.viewPreferences.invalid");
+			}
+			kept.put(topicKey(change.getKey()), value);
+		}
 		Update update = new Update();
 		List<String> setKeys = new ArrayList<>();
 		List<String> unsetKeys = new ArrayList<>();
-		for (Map.Entry<String, String> change : changes.entrySet()) {
-			String key = change.getKey();
-			String value = change.getValue();
-			if (!validKey(key) || (value != null && !validValue(value))) {
-				throw ApiException.badRequest("error.viewPreferences.invalid");
-			}
+		kept.forEach((key, value) -> {
 			if (value == null) {
 				update.unset(FIELD + "." + key);
 				unsetKeys.add(key);
@@ -103,7 +113,7 @@ public class ViewPreferenceService {
 				update.set(FIELD + "." + key, value);
 				setKeys.add(key);
 			}
-		}
+		});
 		Set<String> heldAfter = new HashSet<>(user.getViewPreferences().keySet());
 		heldAfter.addAll(setKeys);
 		unsetKeys.forEach(heldAfter::remove);
@@ -128,29 +138,22 @@ public class ViewPreferenceService {
 				if (value instanceof String text) after.put(key, text);
 			});
 		}
+		// An app before 11.3.1 takes the answer for what the account holds: the board key it wrote
+		// comes back with its topic's value, or its choice would seem undone. Never stored.
+		changes.keySet().forEach(sent -> {
+			String topic = topicKey(sent);
+			if (!topic.equals(sent) && after.containsKey(topic)) after.put(sent, after.get(topic));
+		});
 		return after;
 	}
 
 	/**
-	 * Forgets the choices every account made on the boards [boardIds], which are gone. One update
-	 * over the accounts, writing only those that held such a choice.
+	 * The key a board choice is kept under: {@code board:<id>:<topic>}, as apps before 11.3.1 name
+	 * it, becomes {@code board:<topic>}; every other key stays as it is.
 	 */
-	public void forgetBoards(Collection<String> boardIds) {
-		List<Document> outside = boardIds.stream()
-				.map(id -> new Document("$ne", List.of(new Document("$indexOfCP", List.of("$$this.k", new Document("$literal", boardPrefix(id)))), 0)))
-				.toList();
-		if (outside.isEmpty()) return;
-		Document entries = new Document("$objectToArray", new Document("$ifNull", List.of("$" + FIELD, new Document())));
-		Document kept = new Document("$filter", new Document("input", entries).append("cond", new Document("$and", outside)));
-		Document holdsOne = new Document("$expr",
-				new Document("$lt", List.of(new Document("$size", kept), new Document("$size", entries))));
-		mongo.getCollection(mongo.getCollectionName(User.class)).updateMany(holdsOne,
-				List.of(new Document("$set", new Document(FIELD, new Document("$arrayToObject", kept)))));
-	}
-
-	/** What every key of a board's choices starts with. */
-	public static String boardPrefix(String boardId) {
-		return "board:" + boardId + ":";
+	public static String topicKey(String key) {
+		Matcher perBoard = PER_BOARD.matcher(key);
+		return perBoard.matches() ? "board:" + perBoard.group(1) : key;
 	}
 
 	/**
