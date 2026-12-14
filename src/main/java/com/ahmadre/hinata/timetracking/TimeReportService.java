@@ -207,7 +207,7 @@ public class TimeReportService {
 						new Document("$sort", order),
 						new Document("$skip", pageable.getOffset()),
 						new Document("$limit", pageable.getPageSize()),
-						new Document("$unset", List.of(SORT_KEY, SORT_EMPTY, SORT_JOINED))))
+						new Document("$unset", List.of(SORT_KEY, SORT_EMPTY, SORT_JOINED, SORT_REF))))
 				.append("count", List.of(new Document("$count", "n")))));
 		Document facet = aggregate(stages).stream().findFirst().orElse(new Document());
 		List<Document> rows = facet.getList("rows", Document.class, List.of());
@@ -244,6 +244,7 @@ public class TimeReportService {
 	private static final String SORT_KEY = "_sortKey";
 	private static final String SORT_EMPTY = "_sortEmpty";
 	private static final String SORT_JOINED = "_sortJoined";
+	private static final String SORT_REF = "_sortRef";
 
 	/**
 	 * The stages that give each group the name the list shows, in lower case, as {@code _sortKey},
@@ -253,19 +254,26 @@ public class TimeReportService {
 	 */
 	private List<AggregationOperation> labelKey(TimeReportScope.Reach reach, GroupBy groupBy) {
 		List<AggregationOperation> stages = new ArrayList<>();
+		if (groupBy == GroupBy.PROJECT || groupBy == GroupBy.ISSUE || groupBy == GroupBy.TEAM) {
+			// The group's id as the joined collection keeps it, so the lookup below is an equality
+			// on _id the index answers, one document per group.
+			stages.add(stage("$addFields", new Document(SORT_REF, new Document("$convert",
+					new Document("input", "$_id").append("to", "objectId").append("onError", "$_id")
+							.append("onNull", null)))));
+		}
 		Object key = switch (groupBy) {
 			case PROJECT -> {
-				stages.add(stage("$lookup", byId(mongo.getCollectionName(Project.class), "$_id",
+				stages.add(stage("$lookup", byId(mongo.getCollectionName(Project.class),
 						new Document("name", 1))));
 				yield readable(reach, "$_id", first("name"));
 			}
 			case ISSUE -> {
-				stages.add(stage("$lookup", byId(mongo.getCollectionName(Issue.class), "$_id",
+				stages.add(stage("$lookup", byId(mongo.getCollectionName(Issue.class),
 						new Document("title", 1).append("projectId", 1))));
 				yield readable(reach, first("projectId"), first("title"));
 			}
 			case TEAM -> {
-				stages.add(stage("$lookup", byId(mongo.getCollectionName(Team.class), "$_id",
+				stages.add(stage("$lookup", byId(mongo.getCollectionName(Team.class),
 						new Document("name", 1))));
 				yield first("name");
 			}
@@ -280,15 +288,12 @@ public class TimeReportService {
 		return stages;
 	}
 
-	/** A lookup of the one document of [from] whose id [ref] holds, as a string or an object id. */
-	private static Document byId(String from, Object ref, Document fields) {
-		Document asObjectId = new Document("$convert", new Document("input", "$$ref")
-				.append("to", "objectId").append("onError", "$$ref").append("onNull", null));
+	/** A lookup of the one document of [from] whose id the group's {@code _sortRef} holds. */
+	private static Document byId(String from, Document fields) {
 		return new Document("from", from)
-				.append("let", new Document("ref", ref))
-				.append("pipeline", List.of(
-						new Document("$match", new Document("$expr", new Document("$eq", List.of("$_id", asObjectId)))),
-						new Document("$project", fields)))
+				.append("localField", SORT_REF)
+				.append("foreignField", "_id")
+				.append("pipeline", List.of(new Document("$project", fields)))
 				.append("as", SORT_JOINED);
 	}
 

@@ -112,7 +112,8 @@ public class TimeReportExport {
 	 * of the instance's {@link ExportSlots} until it is closed.
 	 */
 	public record Plan(User viewer, TimeReportScope.Reach reach, TimeReportFilter filter,
-			TimeReportService.GroupBy groupBy, Query query, int maxRows, boolean truncated, String fileName,
+			TimeReportService.GroupBy groupBy, String sort, Query query, int maxRows, boolean truncated,
+			String fileName,
 			Runnable release) implements AutoCloseable {
 
 		@Override
@@ -122,11 +123,13 @@ public class TimeReportExport {
 	}
 
 	/**
-	 * Takes a slot and the caller's budget, reads the scope and counts. [format] is null for CSV.
+	 * Takes a slot and the caller's budget, reads the scope and counts. [format] is null for CSV;
+	 * [sort] orders a document's groups as the summary's {@code ?sort=} does, null for its own order.
 	 *
 	 * @throws ApiException 429 when the instance is busy or the caller over budget
 	 */
-	public Plan plan(User viewer, TimeReportFilter filter, TimeReportService.GroupBy groupBy, ExportFormat format) {
+	public Plan plan(User viewer, TimeReportFilter filter, TimeReportService.GroupBy groupBy, String sort,
+			ExportFormat format) {
 		ExportSlots.Slot slot = slots.tryAcquire();
 		Runnable release = slot::close;
 		try {
@@ -137,7 +140,7 @@ public class TimeReportExport {
 			boolean truncated = mongo.count(Query.of(query).limit(max + 1), WorkItem.class) > max;
 			String name = "time-report-" + filter.from() + "-" + filter.to() + "."
 					+ (format == null ? "csv" : format.extension());
-			return new Plan(viewer, reach, filter, groupBy, query, max, truncated, name, release);
+			return new Plan(viewer, reach, filter, groupBy, sort, query, max, truncated, name, release);
 		}
 		catch (RuntimeException refused) {
 			release.run();
@@ -197,8 +200,8 @@ public class TimeReportExport {
 
 	private ExportDocument document(Plan plan, ExportWords words, Iterable<List<String>> entries, ExportFormat format) {
 		boolean machine = format == ExportFormat.XLSX;
-		TimeReportService.Summary summary = reports.summary(plan.viewer(), plan.filter(), plan.groupBy(), 0,
-				SUMMARY_GROUPS);
+		TimeReportService.Summary summary = reports.summary(plan.viewer(), plan.filter(), plan.groupBy(),
+				plan.sort(), 0, SUMMARY_GROUPS);
 		TimeReportService.Totals totals = summary.totals();
 		List<ExportBlock> blocks = new ArrayList<>();
 		List<ExportBlock.KeyValue> head = new ArrayList<>();

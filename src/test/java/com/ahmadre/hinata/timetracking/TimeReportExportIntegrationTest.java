@@ -113,7 +113,7 @@ class TimeReportExportIntegrationTest {
 		}
 
 		CountingStream csv = new CountingStream();
-		try (TimeReportExport.Plan plan = exports.plan(admin, filter(), TimeReportService.GroupBy.PROJECT, null)) {
+		try (TimeReportExport.Plan plan = exports.plan(admin, filter(), TimeReportService.GroupBy.PROJECT, null, null)) {
 			assertThat(plan.truncated()).isFalse();
 			exports.writeCsv(plan, words(), csv);
 		}
@@ -122,7 +122,7 @@ class TimeReportExportIntegrationTest {
 		assertThat(csv.text().lines().count()).isEqualTo(60_001);
 
 		ByteArrayOutputStream pdf = new ByteArrayOutputStream();
-		try (TimeReportExport.Plan plan = exports.plan(admin, filter(), TimeReportService.GroupBy.PROJECT,
+		try (TimeReportExport.Plan plan = exports.plan(admin, filter(), TimeReportService.GroupBy.PROJECT, null,
 				ExportFormat.PDF)) {
 			assertThat(plan.truncated()).isTrue();
 			exports.writeDocument(plan, ExportFormat.PDF, words(), pdf);
@@ -139,7 +139,7 @@ class TimeReportExportIntegrationTest {
 	void aWorkbookCarriesTheTotalsTheGroupsAndTheEntriesAsNumbers() throws Exception {
 		mongo.insert(entry(member, 90, "=HYPERLINK(\"http://evil\")"));
 		ByteArrayOutputStream out = new ByteArrayOutputStream();
-		try (TimeReportExport.Plan plan = exports.plan(admin, filter(), TimeReportService.GroupBy.PROJECT,
+		try (TimeReportExport.Plan plan = exports.plan(admin, filter(), TimeReportService.GroupBy.PROJECT, null,
 				ExportFormat.XLSX)) {
 			exports.writeDocument(plan, ExportFormat.XLSX, words(), out);
 		}
@@ -153,11 +153,39 @@ class TimeReportExportIntegrationTest {
 	}
 
 	@Test
+	void aDocumentListsTheGroupsInTheOrderTheSummaryWasSortedBy() throws Exception {
+		mongo.insert(entry(member, 30, "member's"));
+		mongo.insert(entry(admin, 45, "admin's"));
+
+		assertThat(personsInWorkbook(null)).containsExactly("admin", "member");
+		assertThat(personsInWorkbook("label_desc")).containsExactly("member", "admin");
+	}
+
+	/** The people of the workbook's summary sheet, top down, for the summary order [sort]. */
+	private List<String> personsInWorkbook(String sort) throws Exception {
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		try (TimeReportExport.Plan plan = exports.plan(admin, filter(), TimeReportService.GroupBy.USER, sort,
+				ExportFormat.XLSX)) {
+			exports.writeDocument(plan, ExportFormat.XLSX, words(), out);
+		}
+		try (XSSFWorkbook workbook = new XSSFWorkbook(new ByteArrayInputStream(out.toByteArray()))) {
+			Sheet groups = workbook.getSheet("By person");
+			assertThat(groups).isNotNull();
+			List<String> people = new ArrayList<>();
+			for (int row = 1; row <= groups.getLastRowNum(); row++) {
+				String name = groups.getRow(row).getCell(0).getStringCellValue();
+				if (name.equals("admin") || name.equals("member")) people.add(name);
+			}
+			return people;
+		}
+	}
+
+	@Test
 	void aMembersFileHoldsTheirOwnEntriesOnly() throws Exception {
 		mongo.insert(entry(member, 30, "mine"));
 		mongo.insert(entry(admin, 45, "not yours"));
 		CountingStream csv = new CountingStream();
-		try (TimeReportExport.Plan plan = exports.plan(member, filter(), TimeReportService.GroupBy.PROJECT, null)) {
+		try (TimeReportExport.Plan plan = exports.plan(member, filter(), TimeReportService.GroupBy.PROJECT, null, null)) {
 			exports.writeCsv(plan, words(), csv);
 		}
 		assertThat(csv.text()).contains("mine").doesNotContain("not yours");
@@ -169,8 +197,8 @@ class TimeReportExportIntegrationTest {
 		properties.getRateLimit().setExportsPerMinute(1);
 		User exporter = person("budget-" + System.nanoTime(), Role.MEMBER);
 		try {
-			exports.plan(exporter, filter(), TimeReportService.GroupBy.PROJECT, null).close();
-			assertThatThrownBy(() -> exports.plan(exporter, filter(), TimeReportService.GroupBy.PROJECT, null))
+			exports.plan(exporter, filter(), TimeReportService.GroupBy.PROJECT, null, null).close();
+			assertThatThrownBy(() -> exports.plan(exporter, filter(), TimeReportService.GroupBy.PROJECT, null, null))
 					.isInstanceOfSatisfying(ApiException.class,
 							ex -> assertThat(ex.getStatus().value()).isEqualTo(429));
 		}
