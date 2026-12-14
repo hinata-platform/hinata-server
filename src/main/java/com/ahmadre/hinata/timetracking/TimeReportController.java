@@ -29,9 +29,10 @@ public class TimeReportController {
 	@GetMapping("/summary")
 	public TimeReportService.Summary summary(@ModelAttribute TimeReportQuery query,
 			@RequestParam(defaultValue = "PROJECT") TimeReportService.GroupBy groupBy,
+			@RequestParam(required = false) String sort,
 			@RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "50") int size) {
 		var viewer = currentUser.require();
-		return reports.summary(viewer, reports.filter(viewer, query), groupBy, page, size);
+		return reports.summary(viewer, reports.filter(viewer, query), groupBy, sort, page, size);
 	}
 
 	@Operation(summary = "One page of entries, newest first")
