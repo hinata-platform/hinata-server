@@ -37,7 +37,10 @@ import java.util.regex.Pattern;
  * <p>A board choice holds for every board: one key per topic ({@code board:grouping},
  * {@code board:view}, {@code board:sprintTab}). Apps before 11.3.1 name a board's choice by the
  * board ({@code board:<id>:grouping}); such a write is kept under the topic's key, so no account
- * gathers an entry per board again. See {@link #topicKey}.
+ * gathers an entry per board again, and a write of a topic forgets whatever entries of it the
+ * account still holds per board. See {@link #topicKey}. Such an app reads the answer to its write
+ * as what the account holds, so the answer names its board's key too; on its next start it finds
+ * no key per board and opens boards on their default until it is updated.
  */
 @Service
 @RequiredArgsConstructor
@@ -54,14 +57,14 @@ public class ViewPreferenceService {
 
 	/**
 	 * A page and what about it: words of letters and digits joined by {@code :}, {@code -} or
-	 * {@code _}, starting with a lower-case letter, such as {@code board:6b1d…:grouping}.
+	 * {@code _}, starting with a lower-case letter, such as {@code board:grouping}.
 	 */
 	static final Pattern KEY = Pattern.compile("[a-z][A-Za-z0-9]*(?:[:_-][A-Za-z0-9]+)*");
 
 	static final int MAX_KEY_LENGTH = 96;
 
 	/** A board choice named by its board, as apps before 11.3.1 write it: its topic. */
-	public static final Pattern PER_BOARD = Pattern.compile("board:[A-Za-z0-9_-]+:([A-Za-z0-9]+)");
+	public static final Pattern PER_BOARD = Pattern.compile("board:[A-Za-z0-9_-]+:(view|grouping|sprintTab)");
 
 	/** A choice the app knows by name: {@code epic}, {@code updatedDesc}, {@code month}. */
 	static final Pattern VALUE = Pattern.compile("[A-Za-z0-9_-]+");
@@ -93,7 +96,7 @@ public class ViewPreferenceService {
 			throw ApiException.badRequest("error.viewPreferences.invalid");
 		}
 		// Validated as sent, kept under the topic's key; two boards' choices of one request that
-		// land on one key leave the later one.
+		// land on one key leave the one the request names last.
 		Map<String, String> kept = new LinkedHashMap<>();
 		for (Map.Entry<String, String> change : changes.entrySet()) {
 			String value = change.getValue();
@@ -114,10 +117,20 @@ public class ViewPreferenceService {
 				setKeys.add(key);
 			}
 		});
-		Set<String> heldAfter = new HashSet<>(user.getViewPreferences().keySet());
+		// A topic written forgets the entries per board the account still holds of it: left by a
+		// write before the update merged them, or put back by a save of an older read.
+		Map<String, String> held = user.getViewPreferences();
+		for (String heldKey : held.keySet()) {
+			if (!topicKey(heldKey).equals(heldKey) && kept.containsKey(topicKey(heldKey))) {
+				update.unset(FIELD + "." + heldKey);
+				unsetKeys.add(heldKey);
+			}
+		}
+		Set<String> heldAfter = new HashSet<>(held.keySet());
 		heldAfter.addAll(setKeys);
 		unsetKeys.forEach(heldAfter::remove);
-		if (heldAfter.size() > MAX_ENTRIES) {
+		// An account past the bound (a save of an older read) may still change what it holds.
+		if (heldAfter.size() > MAX_ENTRIES && heldAfter.size() > held.size()) {
 			throw ApiException.conflict("error.viewPreferences.tooMany", MAX_ENTRIES);
 		}
 		Criteria mine = Criteria.where("_id").is(user.getId());
@@ -158,7 +171,8 @@ public class ViewPreferenceService {
 
 	/**
 	 * Whether the account, as it is when the update runs, holds at most {@link #MAX_ENTRIES}
-	 * choices once [set] is set and [unset] forgotten: keys it already holds count once.
+	 * choices once [set] is set and [unset] forgotten, or no more than it held: keys it already holds
+	 * count once.
 	 */
 	private static AggregationExpression sizeAfter(List<String> set, List<String> unset) {
 		Document held = new Document("$map", new Document("input",
@@ -167,7 +181,8 @@ public class ViewPreferenceService {
 		Document after = new Document("$setDifference", List.of(
 				new Document("$setUnion", List.of(held, new Document("$literal", set))),
 				new Document("$literal", unset)));
-		return context -> new Document("$lte", List.of(new Document("$size", after), MAX_ENTRIES));
+		return context -> new Document("$lte", List.of(new Document("$size", after),
+				new Document("$max", List.of(MAX_ENTRIES, new Document("$size", held)))));
 	}
 
 	static boolean validKey(String key) {

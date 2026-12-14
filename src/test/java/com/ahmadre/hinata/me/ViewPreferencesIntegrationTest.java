@@ -296,6 +296,53 @@ class ViewPreferencesIntegrationTest {
 				.isEqualTo(Map.of("issues:sort", "keyAsc"));
 	}
 
+	@Test
+	void writingATopicForgetsItsEntriesPerBoardLeftOnTheAccount() {
+		Map<String, String> held = new HashMap<>(Map.of("board:a:grouping", "epic", "board:b:grouping",
+				"assignee", "board:a:view", "timeline"));
+		mongo.updateFirst(Query.query(Criteria.where("_id").is(lea.getId())),
+				new Update().set("viewPreferences", held), User.class);
+		User stale = users.findById(lea.getId()).orElseThrow();
+
+		service.apply(stale, Map.of("board:grouping", "subtask"));
+
+		assertThat(users.findById(lea.getId()).orElseThrow().getViewPreferences()).isEqualTo(Map.of(
+				"board:grouping", "subtask", "board:a:view", "timeline"));
+	}
+
+	@Test
+	void anAccountPastTheBoundStillChangesWhatItHoldsButAddsNothing() {
+		Map<String, String> over = new HashMap<>();
+		for (int i = 0; i < ViewPreferenceService.MAX_ENTRIES + 5; i++) over.put("page" + i + ":layout", "none");
+		mongo.updateFirst(Query.query(Criteria.where("_id").is(lea.getId())),
+				new Update().set("viewPreferences", over), User.class);
+		User held = users.findById(lea.getId()).orElseThrow();
+
+		assertThat(service.apply(held, Map.of("page3:layout", "epic"))).containsEntry("page3:layout", "epic");
+		assertThat(org.assertj.core.api.Assertions.catchThrowable(
+				() -> service.apply(held, Map.of("gantt:zoom", "month"))))
+				.isInstanceOf(com.ahmadre.hinata.common.ApiException.class);
+	}
+
+	@Test
+	void theUpdateBreaksATieByTheSmallerNameSkipsWhatIsNoWordAndRunsOnce() {
+		Document held = new Document("board:a:grouping", "epic").append("board:b:grouping", "assignee")
+				.append("board:c:view", 7).append("issues:sort", "keyAsc");
+		mongo.getCollection("users").updateOne(new Document("_id", new org.bson.types.ObjectId(lea.getId())),
+				new Document("$set", new Document("viewPreferences", held)));
+
+		boardTopics.run(null);
+		assertThat(users.findById(lea.getId()).orElseThrow().getViewPreferences())
+				.isEqualTo(Map.of("board:grouping", "assignee", "issues:sort", "keyAsc"));
+
+		// A second start finds the marker and leaves a key per board written meanwhile alone.
+		mongo.updateFirst(Query.query(Criteria.where("_id").is(lea.getId())),
+				new Update().set("viewPreferences.board:d:view", "timeline"), User.class);
+		boardTopics.run(null);
+		assertThat(users.findById(lea.getId()).orElseThrow().getViewPreferences())
+				.containsEntry("board:d:view", "timeline");
+	}
+
 	private void fill(User account) {
 		Map<String, String> full = new HashMap<>();
 		for (int i = 0; i < ViewPreferenceService.MAX_ENTRIES; i++) full.put("page" + i + ":layout", "none");
