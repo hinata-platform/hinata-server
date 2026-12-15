@@ -82,6 +82,82 @@ class AccountAdmissionIntegrationTest extends RemovalIntegrationSupport {
 		assertThat(admission.firstSignInWaits("kerberos", "kim@example.org")).as("unknown waits").isTrue();
 	}
 
+	/** Turns the instance-wide approval on, with every provider letting its people in (HP-23). */
+	private void gateOnWithOpenProviders() {
+		ServerSettings stored = settings.get();
+		stored.getApp().setRequireAdminApproval(true);
+		stored.getOauth2().setEnabled(true);
+		stored.getOauth2().setRequireApproval(false);
+		stored.getLdap().setEnabled(true);
+		stored.getLdap().setAllowedDomains(List.of("example.org"));
+		settings.save(stored);
+	}
+
+	@Test
+	void theGlobalGateMakesEveryFirstSignInWait() {
+		gateOnWithOpenProviders();
+
+		for (String provider : List.of(AccountAdmission.OIDC, AccountAdmission.OAUTH2, AccountAdmission.SAML,
+				AccountAdmission.LDAP)) {
+			assertThat(admission.firstSignInWaits(provider, "kim@example.org")).as(provider).isTrue();
+		}
+	}
+
+	@Test
+	void withTheGateOffTheProviderDecides() {
+		ServerSettings stored = settings.get();
+		stored.getOauth2().setEnabled(true);
+		stored.getOauth2().setRequireApproval(true);
+		stored.getLdap().setEnabled(true);
+		stored.getLdap().setAllowedDomains(List.of("example.org"));
+		settings.save(stored);
+
+		assertThat(admission.firstSignInWaits(AccountAdmission.OIDC, "kim@example.org")).isFalse();
+		assertThat(admission.firstSignInWaits(AccountAdmission.OAUTH2, "kim@example.org")).isTrue();
+		assertThat(admission.firstSignInWaits(AccountAdmission.SAML, "kim@example.org")).isFalse();
+		assertThat(admission.firstSignInWaits(AccountAdmission.SAML, "kim@elsewhere.example")).isTrue();
+		assertThat(admission.firstSignInWaits(AccountAdmission.LDAP, "kim@example.org")).isFalse();
+		assertThat(admission.firstSignInWaits(AccountAdmission.LDAP, "kim@elsewhere.example")).isTrue();
+	}
+
+	@Test
+	void withTheGateOnNoProviderIsAnOpenWay() {
+		gateOnWithOpenProviders();
+
+		assertThat(openWays()).isEmpty();
+	}
+
+	@Test
+	void turningTheGateOffWithAnOpenProviderTakesAConfirmation() {
+		gateOnWithOpenProviders();
+		actingAs(admin);
+		ServerSettings withoutRegistration = settings.get();
+		withoutRegistration.getApp().setRegistrationEnabled(false);
+		settings.save(withoutRegistration);
+		ServerSettings attempt = settings.get();
+		attempt.getApp().setRequireAdminApproval(false);
+
+		assertThatThrownBy(() -> adminSettings.update(attempt))
+				.isInstanceOfSatisfying(ApiException.class, ex -> assertThat(ex.getDetails())
+						.containsEntry("code", "error.moderation.openAccessUnconfirmed")
+						.containsEntry("ways", AccountAdmission.OIDC + "," + AccountAdmission.OAUTH2));
+		assertThat(openWays()).isEmpty();
+	}
+
+	@Test
+	void theUpdateLeavesProvidersAloneWhereApprovalIsOnAlready() {
+		gateOnWithOpenProviders();
+
+		migration.run(null);
+
+		ServerSettings stored = settings.get();
+		assertThat(stored.getOidc().getRequireApproval()).as("held by the instance gate, left as set").isNull();
+		assertThat(stored.getOauth2().getRequireApproval()).isFalse();
+		assertThat(mongo.count(Query.query(Criteria.where("action").is(AuditAction.ACCOUNT_APPROVAL_CHANGED)),
+				AuditLog.class)).isZero();
+		assertThat(markers.done("account-approval-on-update")).isTrue();
+	}
+
 	@Test
 	void theUpdateClosesEveryOpenWayAndTellsTheAdministrators() {
 		migration.run(null);

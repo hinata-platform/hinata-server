@@ -7,6 +7,12 @@ adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
+- While administrator approval is on for the instance (`requireAdminApproval`),
+  every first sign-in through OpenID Connect, OAuth2, SAML or LDAP waits for an
+  administrator too, also when the provider lets its people in or the address
+  is in its allowed domains. Those provider settings apply only while approval
+  is off. Accounts that exist already are not affected. Check the setting
+  before the update if your SSO provider is meant to let people in directly
 - Push tokens of devices are stored encrypted and are still found by token
   (OpenFLE 1.2.0, searchable fields). Update with old and new server never
   running at the same time: the Helm chart and the Compose files already

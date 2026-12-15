@@ -254,7 +254,7 @@ public class ServerSettings {
 		/** Whether the public self-registration (sign-up) flow is open. */
 		private Boolean registrationEnabled;
 
-		/** Require an admin to approve verified self-registrations before sign-in. */
+		/** Require an admin to approve verified self-registrations and first SSO sign-ins (HP-23). */
 		private Boolean requireAdminApproval;
 	}
 

@@ -31,7 +31,7 @@ public class AuthPolicy {
 		return registrationEnabled(app());
 	}
 
-	/** A verified self-registration must be approved by an admin before sign-in. */
+	/** A verified self-registration and the first SSO sign-in (HP-23) must be approved by an admin. */
 	public boolean requireAdminApproval() {
 		return requireAdminApproval(app());
 	}
