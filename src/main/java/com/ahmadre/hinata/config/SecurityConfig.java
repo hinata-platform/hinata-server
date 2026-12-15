@@ -360,6 +360,7 @@ public class SecurityConfig {
 						"/api/v1/auth/sso/providers", "/api/v1/auth/sso/start/**",
 						"/api/v1/auth/sso/exchange",
 						"/api/v1/auth/social/*/start", "/api/v1/auth/social/callback",
+						"/api/v1/auth/social/*/nonce", "/api/v1/auth/social/*/native",
 						"/api/v1/auth/invite/**", "/api/v1/auth/reset/**",
 						"/api/v1/auth/register", "/api/v1/auth/verify-email",
 						"/api/v1/auth/resend-verification",

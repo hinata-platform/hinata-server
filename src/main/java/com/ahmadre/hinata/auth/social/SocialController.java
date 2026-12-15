@@ -1,12 +1,15 @@
 package com.ahmadre.hinata.auth.social;
 
+import com.ahmadre.hinata.auth.AuthController;
 import com.ahmadre.hinata.auth.Invitations;
+import com.ahmadre.hinata.auth.SignInRefusal;
 import com.ahmadre.hinata.auth.SignInRefusedException;
 import com.ahmadre.hinata.auth.sso.SsoHandoffService;
 import com.ahmadre.hinata.common.ApiException;
 import com.ahmadre.hinata.config.ClientIpResolver;
 import com.ahmadre.hinata.config.HinataProperties;
 import com.ahmadre.hinata.notification.GatewayService;
+import com.ahmadre.hinata.user.HouseRules;
 import com.ahmadre.hinata.user.User;
 import com.ahmadre.hinata.user.UserRepository;
 import io.swagger.v3.oas.annotations.Operation;
@@ -14,8 +17,12 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -25,6 +32,8 @@ import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -70,11 +79,13 @@ public class SocialController {
 	private final MongoTemplate mongo;
 	private final HinataProperties properties;
 	private final ClientIpResolver clientIp;
+	private final SocialNonces nonces;
+	private final ObjectProvider<HouseRules> houseRules;
 
 	public SocialController(SocialAvailability availability, SocialKeys keys, SocialGateway socialGateway,
 			GatewayService connect, SocialSignIn signIn, SsoHandoffService handoff, SocialLinkCodes linkCodes,
 			Invitations invitations, UserRepository users, MongoTemplate mongo, HinataProperties properties,
-			ClientIpResolver clientIp) {
+			ClientIpResolver clientIp, SocialNonces nonces, ObjectProvider<HouseRules> houseRules) {
 		this.availability = availability;
 		this.keys = keys;
 		this.socialGateway = socialGateway;
@@ -87,6 +98,8 @@ public class SocialController {
 		this.mongo = mongo;
 		this.properties = properties;
 		this.clientIp = clientIp;
+		this.nonces = nonces;
+		this.houseRules = houseRules;
 	}
 
 	@Operation(summary = "Start a sign-in with Apple or Google in the browser",
@@ -111,10 +124,8 @@ public class SocialController {
 			throw ApiException.badRequest("error.validationFailed");
 		}
 		String origin = returnOrigin == null || returnOrigin.isBlank() ? null : validatedOrigin(returnOrigin);
-		GatewayService.Credentials credentials = connect.credentials().orElse(null);
-		if (credentials == null || !availability.isOffered(provider)) {
-			throw ApiException.refusal(HttpStatus.CONFLICT, "error.social.notOffered", Map.of("provider", provider));
-		}
+		requireOffered(provider);
+		GatewayService.Credentials credentials = connect.credentials().orElseThrow();
 		User invited = invite == null || invite.isBlank() ? null : invitations.resolve(invite);
 		SocialFlow flow = mongo.insert(SocialFlow.builder()
 				.id(randomId())
@@ -200,6 +211,105 @@ public class SocialController {
 		String code = result.mfaToken() != null ? handoff.issueMfa(result.mfaToken(), flow.getChallenge())
 				: handoff.issue(result.tokens(), flow.getChallenge());
 		back(response, flow, "auth-callback?code=" + encode(code), null);
+	}
+
+	/** A nonce for the ID token the app is about to ask Apple or Google for. */
+	public record NonceResponse(String nonce) {
+	}
+
+	/**
+	 * What the app got from Apple's or Google's own sheet. [authorizationCode] is Apple's, required
+	 * there: with it Connect gets the token that revokes the sign-in when the account is deleted.
+	 * [name] is the one Apple sends with the first sign-in only, unchecked.
+	 */
+	public record NativeRequest(@NotBlank @Size(max = 8192) String idToken, @Size(max = 2048) String authorizationCode,
+			@NotBlank @Size(max = 128) String nonce, @Size(max = 400) String name, @Size(max = 512) String invite) {
+	}
+
+	@Operation(summary = "Get a nonce for a native sign-in with Apple or Google",
+			description = "The ID token handed to `/native` must carry exactly this nonce. Valid for five minutes, "
+					+ "once, for this provider. 409 `error.social.notOffered` when this server does not offer the "
+					+ "provider. No authentication required.")
+	@SecurityRequirements
+	@PostMapping("/{provider}/nonce")
+	public NonceResponse nonce(@PathVariable String provider) {
+		requireOffered(provider);
+		return new NonceResponse(nonces.issue(provider));
+	}
+
+	@Operation(summary = "Sign in with an ID token from Apple's or Google's own sheet",
+			description = "Answers like `/api/v1/auth/login`: the token pair, or `mfaRequired` with the `mfaToken` "
+					+ "for `/api/v1/auth/2fa`. 400 `error.social.invalidNonce` for a nonce this server did not "
+					+ "issue, or issued for another provider, used or expired; 401 `error.social.failed` with "
+					+ "`details.reason` when Connect refuses the token; 503 `error.social.unavailable`; 403 with "
+					+ "`details.code` naming why the account may not come in. No authentication required.")
+	@SecurityRequirements
+	@PostMapping("/{provider}/native")
+	public AuthController.LoginResponse signInNatively(@PathVariable String provider,
+			@RequestBody @Valid NativeRequest body, HttpServletRequest request) {
+		requireOffered(provider);
+		if (SocialAvailability.APPLE.equals(provider)
+				&& (body.authorizationCode() == null || body.authorizationCode().isBlank())) {
+			throw ApiException.badRequest("error.validationFailed");
+		}
+		if (!nonces.use(body.nonce(), provider)) {
+			throw ApiException.refusal(HttpStatus.BAD_REQUEST, "error.social.invalidNonce");
+		}
+		User invitation = body.invite() == null || body.invite().isBlank() ? null : invitations.resolve(body.invite());
+		SocialProfile profile = verified(provider, body);
+		SocialSignIn.Result result;
+		try {
+			result = signIn.signIn(profile, invitation, clientIp.resolve(request), request.getHeader("User-Agent"));
+		} catch (SignInRefusedException refused) {
+			throw refusalOf(refused);
+		}
+		if (result.mfaToken() != null) {
+			return new AuthController.LoginResponse(true, result.mfaToken(), null, null, null, null);
+		}
+		return new AuthController.LoginResponse(false, null, result.tokens().accessToken(),
+				result.tokens().refreshToken(), result.tokens().expiresInSeconds(),
+				AuthController.UserResponse.from(result.user(), houseRules.getIfAvailable()));
+	}
+
+	/** The profile Connect checked [body] into, for [provider] and no other. */
+	SocialProfile verified(String provider, NativeRequest body) {
+		SocialProfile profile;
+		try {
+			profile = socialGateway.verify(provider, body.idToken(), body.nonce(), body.authorizationCode(),
+					body.name());
+		} catch (SocialGatewayException ex) {
+			throw gatewayRefusal(ex);
+		}
+		if (!provider.equals(profile.provider())) {
+			throw ApiException.refusal(HttpStatus.UNAUTHORIZED, "error.social.failed", Map.of("reason", "provider"));
+		}
+		return profile;
+	}
+
+	/** Connect's refusal as the app reads it: unreachable, or refused with Connect's reason. */
+	static ApiException gatewayRefusal(SocialGatewayException ex) {
+		if (SocialGatewayException.UNAVAILABLE.equals(ex.code())) {
+			return ApiException.refusal(HttpStatus.SERVICE_UNAVAILABLE, "error.social.unavailable");
+		}
+		return ApiException.refusal(HttpStatus.UNAUTHORIZED, "error.social.failed", Map.of("reason", ex.code()));
+	}
+
+	/** A refused sign-in with its reason for the app, as the browser path sends it. */
+	private static ApiException refusalOf(SignInRefusedException refused) {
+		SignInRefusal refusal = refused.refusal();
+		if (refusal == SignInRefusal.ACCOUNT_SUSPENDED && refused.account() != null) {
+			return refusal.refuse(refused.account());
+		}
+		return new ApiException(HttpStatus.FORBIDDEN, refusal.messageKey(), Map.of("code", refusal.reason()));
+	}
+
+	private void requireOffered(String provider) {
+		if (!PROVIDERS.contains(provider)) {
+			throw new ApiException(HttpStatus.NOT_FOUND, "error.sso.unknownProvider");
+		}
+		if (connect.credentials().isEmpty() || !availability.isOffered(provider)) {
+			throw ApiException.refusal(HttpStatus.CONFLICT, "error.social.notOffered", Map.of("provider", provider));
+		}
 	}
 
 	/** The invitation the flow started from, if it is still the one it was then and still open. */

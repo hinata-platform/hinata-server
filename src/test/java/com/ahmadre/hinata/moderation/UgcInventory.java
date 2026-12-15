@@ -675,6 +675,8 @@ final class UgcInventory {
 			entry("social_link_codes.name", system()),
 			entry("social_link_codes.provider", system()),
 			entry("social_link_codes.subject", system()),
+			entry("social_nonces.nonce", system()),
+			entry("social_nonces.provider", system()),
 			entry("social_key.id", system()),
 			entry("social_key.pairwiseKey", system()),
 			entry("spaces.authorId", system()),
