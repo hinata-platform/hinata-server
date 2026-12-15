@@ -98,6 +98,63 @@ public class SocialAccounts {
 		return create(profile, mayRetry);
 	}
 
+	/** What came of linking an account from inside it. */
+	public enum Linked {
+		LINKED,
+		/** The account is bound to this provider already, to this or another subject. */
+		ALREADY_LINKED,
+		/** The subject belongs to another account. */
+		LINKED_ELSEWHERE
+	}
+
+	/** What came of letting go of a provider. */
+	public enum Unlinked {
+		UNLINKED,
+		NOT_LINKED,
+		/** Without it the account would have no way in: no password and no other provider. */
+		LAST_WAY_IN
+	}
+
+	/**
+	 * Binds [account] to [profile]'s subject, once per provider and only while no other account
+	 * holds the subject. The caller has confirmed that the owner asks for it.
+	 */
+	public Linked link(User account, SocialProfile profile) {
+		Optional<User> holder = boundAccount(profile);
+		if (holder.isPresent()) {
+			return holder.get().getId().equals(account.getId()) ? Linked.ALREADY_LINKED : Linked.LINKED_ELSEWHERE;
+		}
+		Query unlinked = Query.query(Criteria.where("_id").is(account.getId())
+				.and(SOCIAL_LINKS + ".provider").ne(profile.provider()));
+		try {
+			if (mongo.updateFirst(unlinked, new Update().push(SOCIAL_LINKS, linkOf(profile, Instant.now())), User.class)
+					.getModifiedCount() == 1) {
+				return Linked.LINKED;
+			}
+		} catch (DuplicateKeyException takenMeanwhile) {
+			return Linked.LINKED_ELSEWHERE;
+		}
+		return Linked.ALREADY_LINKED;
+	}
+
+	/**
+	 * Frees [account] from [provider], unless that would leave it without a way in: in one write,
+	 * so two removals at once cannot both pass the check.
+	 */
+	public Unlinked unlink(User account, String provider) {
+		Query query = Query.query(Criteria.where("_id").is(account.getId())
+				.and(SOCIAL_LINKS + ".provider").is(provider))
+				.addCriteria(new Criteria().orOperator(
+						Criteria.where("passwordHash").nin(null, ""),
+						Criteria.where(SOCIAL_LINKS + ".1").exists(true)));
+		Update pull = new Update().pull(SOCIAL_LINKS, new org.bson.Document("provider", provider));
+		if (mongo.updateFirst(query, pull, User.class).getModifiedCount() == 1) {
+			return Unlinked.UNLINKED;
+		}
+		boolean linked = users.findById(account.getId()).map(found -> found.hasSocialLink(provider)).orElse(false);
+		return linked ? Unlinked.LAST_WAY_IN : Unlinked.NOT_LINKED;
+	}
+
 	/** The link [profile] makes, as stored. */
 	public static SsoLink linkOf(SocialProfile profile, Instant now) {
 		return new SsoLink(profile.provider(), profile.issuer(), profile.subject(), now);

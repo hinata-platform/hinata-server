@@ -1,5 +1,6 @@
 package com.ahmadre.hinata.crypto;
 
+import com.ahmadre.hinata.auth.social.AppleToken;
 import com.ahmadre.hinata.auth.social.SocialKey;
 import com.ahmadre.hinata.mailingest.IngestConnection;
 import com.ahmadre.hinata.notification.ConnectEnrollment;
@@ -41,7 +42,8 @@ public final class EncryptedFields {
 			settings(ServerSettings.GitIntegration.class, "gitIntegration", "bitbucketClientSecret"),
 			new Field(IngestConnection.class, "password", "ingest_connections", "password", "ingestConnection.password"),
 			new Field(ConnectEnrollment.class, "secret", "connect_enrollment", "secret", "connectEnrollment.secret"),
-			new Field(SocialKey.class, "pairwiseKey", "social_key", "pairwiseKey", "socialKey.pairwiseKey"));
+			new Field(SocialKey.class, "pairwiseKey", "social_key", "pairwiseKey", "socialKey.pairwiseKey"),
+			new Field(AppleToken.class, "sealed", "social_apple_tokens", "sealed", "socialAppleToken.sealed"));
 
 	private EncryptedFields() {
 	}

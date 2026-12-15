@@ -27,6 +27,8 @@ public enum AuditAction {
 	SOCIAL_LINKED(AUTHENTICATION, NOTICE, true),
 	SOCIAL_UNLINKED(AUTHENTICATION, NOTICE, true),
 	SOCIAL_REFUSED(AUTHENTICATION, WARNING, true),
+	// Apple could not be told to forget an account's grant; the grant is dropped all the same.
+	SOCIAL_REVOKE_FAILED(AUTHENTICATION, WARNING, true),
 	SESSION_REVOKED(AUTHENTICATION, NOTICE, true),
 
 	// --- Account (self-service) ---------------------------------------------
