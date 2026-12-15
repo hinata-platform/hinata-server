@@ -3,6 +3,7 @@ package com.ahmadre.hinata.setup;
 import com.ahmadre.hinata.audit.AuditAction;
 import com.ahmadre.hinata.audit.AuditService;
 import com.ahmadre.hinata.auth.CurrentUser;
+import com.ahmadre.hinata.auth.social.SocialSettings;
 import com.ahmadre.hinata.common.FeatureFlags;
 import com.ahmadre.hinata.config.HinataProperties;
 import com.ahmadre.hinata.git.GitIntegrationSettings;
@@ -50,6 +51,7 @@ public class AdminSettingsController {
 	private final com.ahmadre.hinata.auth.SecurityPolicy securityPolicy;
 	private final OrganizationLogoService logoService;
 	private final BrandLogoService brandLogo;
+	private final SocialSettings socialSettings;
 
 	@GetMapping
 	public ServerSettings get() {
@@ -96,6 +98,16 @@ public class AdminSettingsController {
 		}
 		if (app.getRequireAdminApproval() == null) {
 			app.setRequireAdminApproval(defaults.isRequireAdminApproval());
+		}
+		// Social sign-in has no environment default: unset is off.
+		if (app.getSocialAppleEnabled() == null) {
+			app.setSocialAppleEnabled(false);
+		}
+		if (app.getSocialGoogleEnabled() == null) {
+			app.setSocialGoogleEnabled(false);
+		}
+		if (app.getSocialAllowedDomains() == null) {
+			app.setSocialAllowedDomains(List.of());
 		}
 		prefillGitIntegration(current);
 		prefillMcp(current);
@@ -280,6 +292,8 @@ public class AdminSettingsController {
 		// Before the audit record and before the write, so a refusal leaves no
 		// trace of a change that did not happen. A module guard throws on purpose
 		// — unlike the audit hooks below, which must never fail a save.
+		// Google never without Apple (App Review 4.8): settled before anything checks the save.
+		boolean appleForGoogle = socialSettings.normalize(current, updated);
 		writes.check(current, updated);
 		// Recorded before the save so that disabling audit logging itself is still
 		// captured (the check reads the pre-save, still-enabled settings).
@@ -308,6 +322,9 @@ public class AdminSettingsController {
 		// object that is already gone.
 		if (droppingUpload) {
 			logoService.deleteStoredObject();
+		}
+		if (appleForGoogle) {
+			saved.setAppleEnabledForGoogle(true);
 		}
 		return saved;
 	}

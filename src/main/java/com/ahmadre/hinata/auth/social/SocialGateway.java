@@ -105,7 +105,9 @@ public class SocialGateway {
 		Status fresh;
 		try {
 			JsonNode answer = post("/register/status", Map.of("senderDomain", senderDomain()));
-			boolean apple = answer.path("socialApple").asBoolean(false);
+			// Connect only sends people back to a verified domain: without one, nothing is offered.
+			boolean apple = answer.path("domainVerified").asBoolean(false)
+					&& answer.path("socialApple").asBoolean(false);
 			fresh = new Status(apple, apple && answer.path("socialGoogle").asBoolean(false),
 					answer.path("appleRelaySender").asBoolean(false));
 		} catch (SocialGatewayException ex) {

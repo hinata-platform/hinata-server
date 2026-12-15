@@ -534,6 +534,7 @@ final class UgcInventory {
 			entry("server_settings.app.macosStoreUrl", system()),
 			entry("server_settings.app.minVersion", system()),
 			entry("server_settings.app.privacyPolicyUrl", system()),
+			entry("server_settings.app.socialAllowedDomains", system()),
 			entry("server_settings.app.windowsStoreUrl", system()),
 			entry("server_settings.audit.events", system()),
 			entry("server_settings.cas.serverUrlPrefix", system()),

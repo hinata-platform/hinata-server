@@ -31,6 +31,10 @@ public class AccountAdmission {
 	public static final String OAUTH2 = "oauth2";
 	public static final String SAML = "saml";
 	public static final String LDAP = "ldap";
+	/** Sign-in with Apple or Google (HP-24): one way, whichever of the two is on. */
+	public static final String SOCIAL = "social";
+	private static final String APPLE = "apple";
+	private static final String GOOGLE = "google";
 
 	private final AuthPolicy authPolicy;
 	private final SettingsService settings;
@@ -69,6 +73,11 @@ public class AccountAdmission {
 		}
 		if (stored.getLdap() != null && stored.getLdap().isOpen()) {
 			open.add(new OpenWay(LDAP, "LDAP"));
+		}
+		// By the switch, not by what Connect offers right now: a way does not open and close
+		// with Connect's reachability, and a save would otherwise ask for a confirmation it needs not.
+		if (Boolean.TRUE.equals(app.getSocialAppleEnabled()) && domains(app.getSocialAllowedDomains()).isEmpty()) {
+			open.add(new OpenWay(SOCIAL, null));
 		}
 		return open;
 	}
@@ -120,6 +129,28 @@ public class AccountAdmission {
 	}
 
 	/**
+	 * Whether the first sign-in through Apple or Google ([provider]) has to wait for an
+	 * administrator (SPEC 6.7 point 5): always while approval is on for the instance; otherwise only
+	 * when domains are named and this person is in none of them. Google counts by [hostedDomain],
+	 * its {@code hd} claim, alone; an Apple address never matches, since anybody can pick it.
+	 */
+	public boolean firstSignInWaits(String provider, String email, String hostedDomain) {
+		ServerSettings stored = settings.get();
+		if (authPolicy.requireAdminApproval(stored.getApp())) {
+			return true;
+		}
+		if (!APPLE.equals(provider) && !GOOGLE.equals(provider)) {
+			return true;
+		}
+		List<String> domains = domains(stored.getApp().getSocialAllowedDomains());
+		if (domains.isEmpty()) {
+			return false;
+		}
+		return !GOOGLE.equals(provider) || hostedDomain == null
+				|| !domains.contains(hostedDomain.strip().toLowerCase(Locale.ROOT));
+	}
+
+	/**
 	 * Tells every administrator that [newUser] waits to be let in: in the bell and by mail, with a
 	 * link that opens the person in the native app.
 	 */
@@ -135,7 +166,11 @@ public class AccountAdmission {
 	}
 
 	private static List<String> domains(ServerSettings.ProviderAdmission provider) {
-		return provider.getAllowedDomains() == null ? List.of() : provider.getAllowedDomains().stream()
+		return domains(provider.getAllowedDomains());
+	}
+
+	private static List<String> domains(List<String> allowed) {
+		return allowed == null ? List.of() : allowed.stream()
 				.filter(domain -> domain != null && !domain.isBlank())
 				.map(domain -> domain.strip().toLowerCase(Locale.ROOT).replaceFirst("^@", "")).toList();
 	}

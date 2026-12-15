@@ -4,15 +4,25 @@ import com.ahmadre.hinata.common.TestMongo;
 import com.ahmadre.hinata.notification.ConnectEnrollmentRepository;
 import com.ahmadre.hinata.notification.ConnectEnrollments;
 import com.ahmadre.hinata.notification.GatewayService;
+import com.ahmadre.hinata.user.Role;
+import com.ahmadre.hinata.user.User;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.mongodb.MongoDBContainer;
+
+import java.util.HashSet;
+import java.util.Set;
 
 /**
  * What every social sign-in test shares: one MongoDB, one stand-in for Connect and one Spring
@@ -60,9 +70,35 @@ abstract class SocialIntegrationSupport {
 
 	@BeforeEach
 	void enrolledWithBothProviders() {
+		SecurityContextHolder.clearContext();
 		CONNECT.reset();
 		CONNECT.answer("/register/status", 200, STATUS_BOTH);
 		ConnectEnrollments.enroll(gateway, enrollments, true);
 		socialGateway.refresh();
+	}
+
+	@AfterEach
+	void signedOut() {
+		SecurityContextHolder.clearContext();
+	}
+
+	/** Connect answers {@code /register/status} with [json] from now on, and the server has asked. */
+	void connectSays(String json) {
+		CONNECT.answer("/register/status", 200, json);
+		socialGateway.refresh();
+	}
+
+	/** A new active account [username] with [roles], stored. */
+	User user(String username, Role... roles) {
+		User user = User.builder().username(username).email(username + "@example.org").displayName(username)
+				.roles(new HashSet<>(Set.of(roles.length == 0 ? new Role[] {Role.MEMBER} : roles))).build();
+		return mongo.save(user);
+	}
+
+	/** Signs [person] in on this thread, as a bearer token without a session would. */
+	void signedIn(User person) {
+		Jwt jwt = Jwt.withTokenValue("test").header("alg", "none").subject(person.getId()).build();
+		SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt,
+				person.getRoles().stream().map(role -> new SimpleGrantedAuthority("ROLE_" + role.name())).toList()));
 	}
 }
