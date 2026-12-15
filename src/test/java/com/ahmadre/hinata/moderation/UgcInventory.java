@@ -658,6 +658,8 @@ final class UgcInventory {
 			entry("shifts.projectId", system()),
 			entry("shifts.templateKey", system()),
 			entry("shifts.title", reportedAsOther("shift planning, written by the planners")),
+			entry("social_key.id", system()),
+			entry("social_key.pairwiseKey", system()),
 			entry("spaces.authorId", system()),
 			entry("spaces.description", reportedAsOther("a space of pages, named by its author")),
 			entry("spaces.icon", reportedAsOther("a space of pages, named by its author")),

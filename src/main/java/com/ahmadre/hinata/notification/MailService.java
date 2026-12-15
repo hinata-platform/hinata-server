@@ -53,6 +53,11 @@ public class MailService {
 	@Value("${hinata.mail.from:hinata@localhost}")
 	private String from;
 
+	/** The address mail goes out from: the one set under SMTP, or the configured default. */
+	public String senderAddress() {
+		return smtp.fromAddress() != null ? smtp.fromAddress() : from;
+	}
+
 	/** A file to attach to an outbound reply. */
 	public record Attachment(String fileName, String contentType, byte[] data) {}
 
@@ -76,7 +81,7 @@ public class MailService {
 			boolean multipart = attachments != null && !attachments.isEmpty();
 			MimeMessage message = sender.createMimeMessage();
 			MimeMessageHelper helper = new MimeMessageHelper(message, multipart, "UTF-8");
-			String fromAddress = smtp.fromAddress() != null ? smtp.fromAddress() : from;
+			String fromAddress = senderAddress();
 			String fromName = smtp.fromName();
 			helper.setFrom(fromName != null
 					? new InternetAddress(fromAddress, fromName)
@@ -295,7 +300,7 @@ public class MailService {
 			// multipart/related, so the masthead can travel with the body as an
 			// inlined part instead of being fetched from the instance.
 			MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-			String fromAddress = smtp.fromAddress() != null ? smtp.fromAddress() : from;
+			String fromAddress = senderAddress();
 			String fromName = smtp.fromName();
 			helper.setFrom(fromName != null
 					? new InternetAddress(fromAddress, fromName)

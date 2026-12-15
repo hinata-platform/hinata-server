@@ -3,6 +3,7 @@ package com.ahmadre.hinata.crypto;
 import com.ahmadre.hinata.common.TestMongo;
 import com.ahmadre.hinata.git.GitOAuthSession;
 import com.ahmadre.hinata.mailingest.IngestConnection;
+import com.ahmadre.hinata.auth.social.SocialKey;
 import com.ahmadre.hinata.notification.ConnectEnrollment;
 import com.ahmadre.hinata.project.Project;
 import com.ahmadre.hinata.setup.ServerSettings;
@@ -85,7 +86,7 @@ class OpenFleFieldsIntegrationTest {
 		}
 		earlier = new MongoTemplate(rawClient, mongo.getDb().getName());
 		for (String collection : List.of("users", "ingest_connections", "connect_enrollment", "server_settings",
-				"projects", "git_oauth_sessions")) {
+				"projects", "git_oauth_sessions", "social_key")) {
 			mongo.remove(new Query(), collection);
 		}
 	}
@@ -148,6 +149,9 @@ class OpenFleFieldsIntegrationTest {
 		ConnectEnrollment enrollment = new ConnectEnrollment();
 		enrollment.setSecret("gateway-hmac-secret");
 		mongo.save(enrollment);
+		SocialKey socialKey = new SocialKey();
+		socialKey.setPairwiseKey("social-pairwise-key");
+		mongo.save(socialKey);
 		mongo.save(Project.builder().id("p1").key("P1").name("P")
 				.git(Project.Git.builder().id("g1").provider("github").token("ghp_main").webhookSecret("whsec_main").build())
 				.extraRepos(new ArrayList<>(List.of(Project.Git.builder().id("g2").provider("gitlab").token("glpat_extra").build())))
@@ -171,6 +175,8 @@ class OpenFleFieldsIntegrationTest {
 		assertThat(mongo.findById("c1", IngestConnection.class).getPassword()).isEqualTo("imap-pw");
 		assertThat(mongo.findById(ConnectEnrollment.SINGLETON_ID, ConnectEnrollment.class).getSecret())
 				.isEqualTo("gateway-hmac-secret");
+		assertThat(mongo.findById(SocialKey.SINGLETON_ID, SocialKey.class).getPairwiseKey())
+				.isEqualTo("social-pairwise-key");
 		Project project = mongo.findById("p1", Project.class);
 		assertThat(project.getGit().getToken()).isEqualTo("ghp_main");
 		assertThat(project.getGit().getWebhookSecret()).isEqualTo("whsec_main");

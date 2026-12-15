@@ -98,6 +98,10 @@ public class GatewayService {
 			boolean handshakePending, String handshakePortalUrl, long handshakeExpiresAt) {
 	}
 
+	/** What this server signs its calls to Connect with. */
+	public record Credentials(String serverId, String secret) {
+	}
+
 	/** Result of starting a handshake — what the app needs to open the portal. */
 	public record HandshakeStart(String portalUrl, long expiresAt) {
 	}
@@ -247,6 +251,20 @@ public class GatewayService {
 			log.debug("Hinata Connect status poll failed: {}", ex.getMessage());
 		}
 		return status();
+	}
+
+	/** This server's credentials for Connect, while Connect is on and the server is enrolled. */
+	public Optional<Credentials> credentials() {
+		ConnectEnrollment e = enrollment;
+		if (e == null || !props.getGateway().isEnabled()) {
+			return Optional.empty();
+		}
+		return Optional.of(new Credentials(e.getServerId(), e.getSecret()));
+	}
+
+	/** Connect's base URL, without a trailing slash. */
+	public String baseUrl() {
+		return gw();
 	}
 
 	/** Removes the local enrolment (the portal side is revoked by the operator there). */
