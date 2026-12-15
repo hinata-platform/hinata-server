@@ -19,6 +19,10 @@ public interface UserRepository extends MongoRepository<User, String> {
 	@Query("{ 'ssoLink.provider': ?0, 'ssoLink.issuer': ?1, 'ssoLink.subject': ?2 }")
 	Optional<User> findBySsoLink(String provider, String issuer, String subject);
 
+	/** The account bound to [subject] at Apple or Google ([provider]), served by the {@code social_link} index. */
+	@Query("{ 'socialLinks': { $elemMatch: { 'provider': ?0, 'subject': ?1 } } }")
+	Optional<User> findBySocialLink(String provider, String subject);
+
 	boolean existsByEmailIgnoreCase(String email);
 
 	boolean existsByUsernameIgnoreCase(String username);
