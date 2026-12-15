@@ -132,9 +132,10 @@ class SsoAccountBindingIntegrationTest {
 	}
 
 	@AfterEach
-	void restoreLocalSignIn() {
+	void restoreAppSwitches() {
 		ServerSettings current = settings.get();
 		current.getApp().setLocalAuthEnabled(null);
+		current.getApp().setRequireAdminApproval(null);
 		settings.save(current);
 	}
 
@@ -255,6 +256,23 @@ class SsoAccountBindingIntegrationTest {
 		assertThat(reload(created).getSsoLink())
 				.extracting(SsoLink::provider, SsoLink::issuer, SsoLink::subject)
 				.containsExactly("oidc", ISSUER, "grace");
+	}
+
+	@Test
+	@DisplayName("with approval on for the instance, a known account still comes in and a new one waits (HP-23)")
+	void theInstanceGateHoldsNewAccountsOnlyAtTheirFirstSignIn() {
+		User grace = sso(identity("grace"), "grace@example.org");
+		ServerSettings current = settings.get();
+		current.getApp().setRequireAdminApproval(true);
+		settings.save(current);
+
+		assertThat(sso(identity("grace"), "grace@example.org").getId()).isEqualTo(grace.getId());
+		assertThat(reload(grace).isActive()).isTrue();
+		assertRefused(() -> sso(identity("ada"), "ada@example.org"), SignInRefusal.PENDING_APPROVAL);
+		assertThat(users.findByEmailIgnoreCase("ada@example.org")).hasValueSatisfying(ada -> {
+			assertThat(ada.isActive()).isFalse();
+			assertThat(ada.isAwaitingApproval()).isTrue();
+		});
 	}
 
 	@Test

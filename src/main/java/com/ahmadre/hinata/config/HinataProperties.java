@@ -489,8 +489,9 @@ public class HinataProperties {
 		private boolean registrationEnabled = true;
 
 		/**
-		 * When true, a self-registered user who has verified their email still needs
-		 * an admin to approve them before they can sign in. Default off.
+		 * When true, a self-registered user who has verified their email, and anyone
+		 * signing in through SSO for the first time (HP-23), still needs an admin to
+		 * approve them before they can sign in. Default off.
 		 */
 		private boolean requireAdminApproval = false;
 	}

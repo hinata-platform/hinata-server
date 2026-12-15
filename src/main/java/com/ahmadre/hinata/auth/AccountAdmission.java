@@ -15,8 +15,9 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Who comes in without anybody deciding (HIN-175): a self-registration while approval is off, and
- * the first sign-in through an SSO provider that lets in whoever it knows. An account made that
+ * Who comes in without anybody deciding (HIN-175). While approval is on for the instance, nobody:
+ * it holds registrations and first SSO sign-ins alike (HP-23). While it is off, a self-registration
+ * and the first sign-in through an SSO provider that lets in whoever it knows. An account made that
  * way reads what the organisation shares with everybody, and under the DSA (recital 14) that makes
  * the content public, with the duties of an online platform. The admin area shows every such way.
  */
@@ -50,8 +51,11 @@ public class AccountAdmission {
 	public List<OpenWay> openWays(ServerSettings stored) {
 		List<OpenWay> open = new ArrayList<>();
 		ServerSettings.App app = stored.getApp();
-		if (authPolicy.localAuthEnabled(app) && authPolicy.registrationEnabled(app)
-				&& !authPolicy.requireAdminApproval(app)) {
+		if (authPolicy.requireAdminApproval(app)) {
+			// Approval for the instance holds every first sign-in, whatever a provider says (HP-23).
+			return open;
+		}
+		if (authPolicy.localAuthEnabled(app) && authPolicy.registrationEnabled(app)) {
 			open.add(new OpenWay(REGISTRATION, null));
 		}
 		if (stored.getOidc() != null && stored.getOidc().isOpen()) {
@@ -71,13 +75,16 @@ public class AccountAdmission {
 
 	/**
 	 * Closes every way in of [stored] that would let people in without approval, enabled or not,
-	 * and names those that were open: for an update and for a new instance (HIN-175).
+	 * and names those that were open: for an update and for a new instance (HIN-175). Where
+	 * approval is on for the instance already, it holds every first sign-in (HP-23), so nothing is
+	 * open and the providers' own settings stay as the administrator set them.
 	 */
 	public List<OpenWay> requireApprovalEverywhere(ServerSettings stored) {
 		List<OpenWay> wereOpen = openWays(stored);
-		if (!authPolicy.requireAdminApproval(stored.getApp())) {
-			stored.getApp().setRequireAdminApproval(true);
+		if (authPolicy.requireAdminApproval(stored.getApp())) {
+			return wereOpen;
 		}
+		stored.getApp().setRequireAdminApproval(true);
 		for (ServerSettings.ProviderAdmission provider : List.<ServerSettings.ProviderAdmission>of(stored.getOidc(),
 				stored.getOauth2(), stored.getSaml(), stored.getLdap())) {
 			if (!Boolean.TRUE.equals(provider.getRequireApproval()) && domains(provider).isEmpty()) {
@@ -89,11 +96,15 @@ public class AccountAdmission {
 
 	/**
 	 * Whether the first sign-in through [provider] with [email] has to wait for an administrator:
-	 * when the provider asks for approval, or names domains and the address is in none of them. A
-	 * provider this server does not know waits.
+	 * always while approval is on for the whole instance (HP-23); otherwise when the provider asks
+	 * for approval, or names domains and the address is in none of them. A provider this server
+	 * does not know waits.
 	 */
 	public boolean firstSignInWaits(String provider, String email) {
 		ServerSettings stored = settings.get();
+		if (authPolicy.requireAdminApproval(stored.getApp())) {
+			return true;
+		}
 		ServerSettings.ProviderAdmission admission = switch (provider == null ? "" : provider) {
 			case OIDC -> stored.getOidc();
 			case OAUTH2 -> stored.getOauth2();
