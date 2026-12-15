@@ -39,6 +39,13 @@ public class SsoHandoffCode {
 	private String challenge;
 
 	/**
+	 * Instead of the token pair: the token for the second step, where the account has two-factor
+	 * sign-in and the first factor was Apple or Google (HP-24). The app completes the sign-in at
+	 * {@code /api/v1/auth/2fa} with it.
+	 */
+	private String mfaToken;
+
+	/**
 	 * Creation instant; a TTL index deletes the document a short while after, so a
 	 * code that is never redeemed cannot linger. The redemption path additionally
 	 * deletes it atomically, guaranteeing single use.

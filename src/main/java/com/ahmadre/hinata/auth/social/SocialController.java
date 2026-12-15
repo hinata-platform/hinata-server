@@ -1,0 +1,275 @@
+package com.ahmadre.hinata.auth.social;
+
+import com.ahmadre.hinata.auth.Invitations;
+import com.ahmadre.hinata.auth.SignInRefusedException;
+import com.ahmadre.hinata.auth.sso.SsoHandoffService;
+import com.ahmadre.hinata.common.ApiException;
+import com.ahmadre.hinata.config.ClientIpResolver;
+import com.ahmadre.hinata.config.HinataProperties;
+import com.ahmadre.hinata.notification.GatewayService;
+import com.ahmadre.hinata.user.User;
+import com.ahmadre.hinata.user.UserRepository;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * The browser path of sign-in with Apple and Google (SPEC 6.2, 6.7). The start hands the browser
+ * to Connect with a {@code state} that names a {@link SocialFlow} and is signed by this server;
+ * Connect sends it back to the callback with a one-time grant, which is redeemed for the checked
+ * profile. The app gets a single-use code bound to the challenge it started with, exactly as after
+ * an SSO sign-in, and redeems it at {@code /api/v1/auth/sso/exchange}.
+ *
+ * <p>The callback uses its flow up before it looks at anything else, so a reload, the back button
+ * or an error from Connect leaves nothing to try again with.
+ */
+@Tag(name = "Auth")
+@RestController
+@RequestMapping("/api/v1/auth/social")
+public class SocialController {
+
+	private static final Logger log = LoggerFactory.getLogger(SocialController.class);
+	private static final Set<String> PROVIDERS = Set.of(SocialAvailability.APPLE, SocialAvailability.GOOGLE);
+	private static final SecureRandom RANDOM = new SecureRandom();
+
+	private final SocialAvailability availability;
+	private final SocialKeys keys;
+	private final SocialGateway socialGateway;
+	private final GatewayService connect;
+	private final SocialSignIn signIn;
+	private final SsoHandoffService handoff;
+	private final SocialLinkCodes linkCodes;
+	private final Invitations invitations;
+	private final UserRepository users;
+	private final MongoTemplate mongo;
+	private final HinataProperties properties;
+	private final ClientIpResolver clientIp;
+
+	public SocialController(SocialAvailability availability, SocialKeys keys, SocialGateway socialGateway,
+			GatewayService connect, SocialSignIn signIn, SsoHandoffService handoff, SocialLinkCodes linkCodes,
+			Invitations invitations, UserRepository users, MongoTemplate mongo, HinataProperties properties,
+			ClientIpResolver clientIp) {
+		this.availability = availability;
+		this.keys = keys;
+		this.socialGateway = socialGateway;
+		this.connect = connect;
+		this.signIn = signIn;
+		this.handoff = handoff;
+		this.linkCodes = linkCodes;
+		this.invitations = invitations;
+		this.users = users;
+		this.mongo = mongo;
+		this.properties = properties;
+		this.clientIp = clientIp;
+	}
+
+	@Operation(summary = "Start a sign-in with Apple or Google in the browser",
+			description = "Redirects to Hinata Connect. `challenge` (required) is the S256 challenge of a "
+					+ "verifier only the starting app holds; the code that comes back is redeemed with it at "
+					+ "`/api/v1/auth/sso/exchange`. Web clients pass `return=<origin>` (a configured CORS "
+					+ "origin). `invite=<token>` completes that invitation; `link=1` starts linking from "
+					+ "inside an account. 409 `error.social.notOffered` when this server does not offer the "
+					+ "provider. No authentication required.")
+	@SecurityRequirements
+	@GetMapping("/{provider}/start")
+	public void start(@PathVariable String provider,
+			@RequestParam(required = false) String challenge,
+			@RequestParam(name = "return", required = false) String returnOrigin,
+			@RequestParam(required = false) String invite,
+			@RequestParam(required = false) String link,
+			HttpServletResponse response) throws IOException {
+		if (!PROVIDERS.contains(provider)) {
+			throw new ApiException(HttpStatus.NOT_FOUND, "error.sso.unknownProvider");
+		}
+		if (!SsoHandoffService.isChallenge(challenge)) {
+			throw ApiException.badRequest("error.validationFailed");
+		}
+		String origin = returnOrigin == null || returnOrigin.isBlank() ? null : validatedOrigin(returnOrigin);
+		GatewayService.Credentials credentials = connect.credentials().orElse(null);
+		if (credentials == null || !availability.isOffered(provider)) {
+			throw ApiException.refusal(HttpStatus.CONFLICT, "error.social.notOffered", Map.of("provider", provider));
+		}
+		User invited = invite == null || invite.isBlank() ? null : invitations.resolve(invite);
+		SocialFlow flow = mongo.insert(SocialFlow.builder()
+				.id(randomId())
+				.provider(provider)
+				.challenge(challenge)
+				.returnOrigin(origin)
+				.invitedUserId(invited == null ? null : invited.getId())
+				.inviteTokenHash(invited == null ? null : invited.getInviteTokenHash())
+				.link("1".equals(link) || "true".equalsIgnoreCase(link))
+				.createdAt(Instant.now())
+				.build());
+		response.setHeader("Cache-Control", "no-store");
+		response.sendRedirect(connect.baseUrl() + "/social/" + provider + "/authorize?sid="
+				+ encode(credentials.serverId()) + "&state=" + encode(keys.sign(flow.getId())));
+	}
+
+	@Operation(summary = "Return from Hinata Connect after a sign-in with Apple or Google",
+			description = "Connect's redirect target. Redeems the one-time `grant` and sends the browser back "
+					+ "to the app that started the sign-in: `/auth-callback?code=…` (web) or "
+					+ "`<scheme>://auth-callback?code=…` (native), with `&link=1` for a link started from an "
+					+ "account. Failures go to `/login?ssoError=<code>` or `<scheme>://auth-callback?error=<code>`. "
+					+ "No authentication required.")
+	@SecurityRequirements
+	@GetMapping("/callback")
+	public void callback(@RequestParam(required = false) String grant,
+			@RequestParam(required = false) String error,
+			@RequestParam(required = false) String state,
+			HttpServletRequest request, HttpServletResponse response) throws IOException {
+		response.setHeader("Cache-Control", "no-store");
+		String flowId = keys.verify(state).orElse(null);
+		if (flowId == null) {
+			failed(response, null, "invalidState");
+			return;
+		}
+		Instant now = Instant.now();
+		SocialFlow flow = mongo.findAndModify(
+				Query.query(Criteria.where("_id").is(flowId).and("usedAt").is(null)),
+				Update.update("usedAt", now), FindAndModifyOptions.options().returnNew(true), SocialFlow.class);
+		if (flow == null) {
+			failed(response, mongo.findById(flowId, SocialFlow.class), "invalidState");
+			return;
+		}
+		if (flow.expiredAt(now)) {
+			failed(response, flow, "expired");
+			return;
+		}
+		if (error != null && !error.isBlank()) {
+			failed(response, flow, appError(error));
+			return;
+		}
+		if (grant == null || grant.isBlank()) {
+			failed(response, flow, "socialFailed");
+			return;
+		}
+		SocialProfile profile;
+		try {
+			profile = socialGateway.redeem(grant);
+		} catch (SocialGatewayException ex) {
+			log.info("Social sign-in: Connect refused the grant ({})", ex.code());
+			failed(response, flow, SocialGatewayException.UNAVAILABLE.equals(ex.code()) ? "socialUnavailable"
+					: "socialFailed");
+			return;
+		}
+		if (!flow.getProvider().equals(profile.provider())) {
+			failed(response, flow, "socialFailed");
+			return;
+		}
+		if (flow.isLink()) {
+			back(response, flow, "auth-callback?code=" + encode(linkCodes.issue(profile, flow.getChallenge()))
+					+ "&link=1", null);
+			return;
+		}
+		// The first sign-in makes the account in the browser's language.
+		LocaleContextHolder.setLocale(request.getLocale());
+		SocialSignIn.Result result;
+		try {
+			result = signIn.signIn(profile, invitationOf(flow), clientIp.resolve(request),
+					request.getHeader("User-Agent"));
+		} catch (SignInRefusedException refused) {
+			failed(response, flow, refused.refusal().reason());
+			return;
+		}
+		String code = result.mfaToken() != null ? handoff.issueMfa(result.mfaToken(), flow.getChallenge())
+				: handoff.issue(result.tokens(), flow.getChallenge());
+		back(response, flow, "auth-callback?code=" + encode(code), null);
+	}
+
+	/** The invitation the flow started from, if it is still the one it was then and still open. */
+	private User invitationOf(SocialFlow flow) {
+		if (flow.getInvitedUserId() == null) {
+			return null;
+		}
+		return users.findById(flow.getInvitedUserId())
+				.filter(user -> user.isInvitePending() && user.getInviteTokenHash() != null
+						&& user.getInviteTokenHash().equals(flow.getInviteTokenHash())
+						&& user.getInviteExpiresAt() != null && user.getInviteExpiresAt().isAfter(Instant.now()))
+				.orElse(null);
+	}
+
+	/** Connect's word for what went wrong, as the apps know it: a code from a fixed list. */
+	private static String appError(String error) {
+		return switch (error) {
+			case "cancelled" -> "cancelled";
+			case "forbidden" -> "forbidden";
+			case "unavailable" -> "socialUnavailable";
+			default -> "socialFailed";
+		};
+	}
+
+	private void failed(HttpServletResponse response, SocialFlow flow, String error) throws IOException {
+		back(response, flow, null, error);
+	}
+
+	/**
+	 * Back into the app that started [flow]: its web origin or its deep link, with [pathAndQuery]
+	 * after a success or [error] otherwise. Without a flow to ask, the native app's deep link.
+	 */
+	private void back(HttpServletResponse response, SocialFlow flow, String pathAndQuery, String error)
+			throws IOException {
+		String origin = flow == null ? null : flow.getReturnOrigin();
+		boolean link = flow != null && flow.isLink();
+		String target;
+		if (error != null) {
+			String query = "?error=" + encode(error) + (link ? "&link=1" : "");
+			target = origin != null
+					? origin + (link ? "/auth-callback" + query : "/login?ssoError=" + encode(error))
+					: properties.getApp().getCallbackScheme() + "://auth-callback" + query;
+		} else {
+			target = origin != null ? origin + "/" + pathAndQuery
+					: properties.getApp().getCallbackScheme() + "://" + pathAndQuery;
+		}
+		response.sendRedirect(target);
+	}
+
+	private String validatedOrigin(String candidate) {
+		URI uri;
+		try {
+			uri = URI.create(candidate.trim());
+		} catch (IllegalArgumentException ex) {
+			throw ApiException.badRequest("error.sso.invalidReturnOrigin");
+		}
+		String origin = uri.getScheme() + "://" + uri.getHost() + (uri.getPort() > 0 ? ":" + uri.getPort() : "");
+		if (!properties.getCors().getAllowedOrigins().contains(origin)) {
+			throw ApiException.badRequest("error.sso.originNotAllowed");
+		}
+		return origin;
+	}
+
+	private static String randomId() {
+		byte[] raw = new byte[32];
+		RANDOM.nextBytes(raw);
+		return Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+	}
+
+	private static String encode(String value) {
+		return URLEncoder.encode(value, StandardCharsets.UTF_8);
+	}
+}

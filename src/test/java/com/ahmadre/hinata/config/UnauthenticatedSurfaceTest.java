@@ -55,6 +55,10 @@ class UnauthenticatedSurfaceTest {
 			"GET /api/v1/auth/sso/providers",
 			"GET /api/v1/auth/sso/start/{registrationId}",
 			"POST /api/v1/auth/sso/exchange",
+			// Sign-in with Apple and Google (HP-24): the start needs the app's challenge, the callback
+			// a state this server signed and a grant only Connect hands out.
+			"GET /api/v1/auth/social/{provider}/start",
+			"GET /api/v1/auth/social/callback",
 			// Links from a mail or a calendar subscription, each carrying its own secret.
 			"GET /api/v1/me/email-change/confirm",
 			"GET /api/v1/me/password-reset/confirm",

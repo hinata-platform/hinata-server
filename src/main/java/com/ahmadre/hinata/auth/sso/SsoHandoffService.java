@@ -59,6 +59,43 @@ public class SsoHandoffService {
 	}
 
 	/**
+	 * Stores [mfaToken], the token for the second step of a sign-in, behind a fresh code bound to
+	 * [challenge], and returns the code.
+	 */
+	public String issueMfa(String mfaToken, String challenge) {
+		byte[] raw = new byte[32];
+		RANDOM.nextBytes(raw);
+		String code = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+		mongo.insert(SsoHandoffCode.builder()
+				.code(code)
+				.mfaToken(mfaToken)
+				.challenge(challenge)
+				.createdAt(Instant.now())
+				.build());
+		return code;
+	}
+
+	/** What a code redeems: the token pair, or the token for the second step. */
+	public record Redeemed(TokenService.TokenPair tokens, String mfaToken) {
+	}
+
+	/**
+	 * As {@link #redeem}, for a code that may stand for the second step of a sign-in as well; null
+	 * where {@link #redeem} answers null.
+	 */
+	public Redeemed redeemAny(String code, String verifier) {
+		SsoHandoffCode found = take(code, verifier);
+		if (found == null) {
+			return null;
+		}
+		if (found.getMfaToken() != null) {
+			return new Redeemed(null, found.getMfaToken());
+		}
+		return new Redeemed(new TokenService.TokenPair(found.getAccessToken(), found.getRefreshToken(),
+				found.getExpiresInSeconds()), null);
+	}
+
+	/**
 	 * Atomically redeems [code] into its token pair, or returns {@code null} if the
 	 * code is unknown, already used, expired or bound to another verifier than
 	 * [verifier]. Uses {@code findAndRemove} so two concurrent redemptions can never
@@ -66,26 +103,31 @@ public class SsoHandoffService {
 	 * the app it belongs to.
 	 */
 	public TokenService.TokenPair redeem(String code, String verifier) {
+		Redeemed redeemed = redeemAny(code, verifier);
+		return redeemed == null ? null : redeemed.tokens();
+	}
+
+	private SsoHandoffCode take(String code, String verifier) {
 		if (code == null || code.isBlank() || (verifier != null && !VERIFIER.matcher(verifier).matches())) {
 			return null;
 		}
 		String challenge = verifier == null ? null : challengeOf(verifier);
-		SsoHandoffCode found = mongo.findAndRemove(
+		return mongo.findAndRemove(
 				Query.query(Criteria.where("_id").is(code).and("challenge").is(challenge)), SsoHandoffCode.class);
-		if (found == null) {
-			return null;
-		}
-		return new TokenService.TokenPair(found.getAccessToken(), found.getRefreshToken(),
-				found.getExpiresInSeconds());
+	}
+
+	/** Whether [verifier] has the shape RFC 7636 gives a verifier. */
+	public static boolean isVerifier(String verifier) {
+		return verifier != null && VERIFIER.matcher(verifier).matches();
 	}
 
 	/** Whether [value] has the shape of an S256 challenge. */
-	static boolean isChallenge(String value) {
+	public static boolean isChallenge(String value) {
 		return value != null && CHALLENGE.matcher(value).matches();
 	}
 
 	/** The S256 challenge of [verifier]: its SHA-256 digest, base64url without padding. */
-	static String challengeOf(String verifier) {
+	public static String challengeOf(String verifier) {
 		try {
 			byte[] digest = MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII));
 			return Base64.getUrlEncoder().withoutPadding().encodeToString(digest);

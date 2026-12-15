@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -38,6 +39,7 @@ import java.util.Set;
 		"hinata.mail.from=hinata@mail.example.org",
 		"hinata.cors.allowed-origins=https://app.example.org"
 })
+@AutoConfigureMockMvc
 @Testcontainers(disabledWithoutDocker = true)
 abstract class SocialIntegrationSupport {
 
