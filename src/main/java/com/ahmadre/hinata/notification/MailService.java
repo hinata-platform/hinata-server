@@ -49,6 +49,11 @@ public class MailService {
 	private final SmtpMailSenderProvider smtp;
 	private final com.ahmadre.hinata.setup.SettingsService settings;
 	private final com.ahmadre.hinata.setup.BrandLogoService brandLogo;
+	/** Lazily: Connect's status needs this server's sender address, which is asked here. */
+	private final ObjectProvider<com.ahmadre.hinata.auth.social.SocialGateway> socialGateway;
+
+	/** Mails not sent because Apple's relay would have refused them, since the server started. */
+	private final java.util.concurrent.atomic.AtomicLong relaySkipped = new java.util.concurrent.atomic.AtomicLong();
 
 	@Value("${hinata.mail.from:hinata@localhost}")
 	private String from;
@@ -71,6 +76,9 @@ public class MailService {
 	 */
 	public SendResult sendReply(String to, String replyTo, String subject, String htmlBody,
 			String inReplyToMessageId, List<Attachment> attachments) {
+		if (heldAtAppleRelay(to)) {
+			return SendResult.SEND_FAILED;
+		}
 		JavaMailSender sender = smtp.sender();
 		if (sender == null) sender = mailSender.getIfAvailable();
 		if (sender == null) {
@@ -286,7 +294,33 @@ public class MailService {
 		organization = null;
 	}
 
+	/**
+	 * Whether [to] is an address at Apple's private relay that this server may not send to: Apple
+	 * delivers only from senders registered with it, and Connect says whether this server's is
+	 * (SPEC 6.6). Such a mail is skipped and counted; push and in-app notices still reach the person.
+	 */
+	boolean heldAtAppleRelay(String to) {
+		if (!com.ahmadre.hinata.user.SocialAccounts.isRelayAddress(to)) {
+			return false;
+		}
+		var gateway = socialGateway == null ? null : socialGateway.getIfAvailable();
+		if (gateway != null && gateway.status().relaySender()) {
+			return false;
+		}
+		relaySkipped.incrementAndGet();
+		log.info("Mail to an Apple relay address skipped: this server's sender is not registered with Apple");
+		return true;
+	}
+
+	/** How many mails Apple's relay would have refused since the server started. */
+	public long relaySkipped() {
+		return relaySkipped.get();
+	}
+
 	private boolean dispatch(String to, String subject, String html, List<InlinePart> parts, String replyTo) {
+		if (heldAtAppleRelay(to)) {
+			return false;
+		}
 		// Prefer the admin-area SMTP (configured at runtime), falling back to a
 		// Spring-autoconfigured sender if present.
 		JavaMailSender sender = smtp.sender();

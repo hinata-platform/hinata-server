@@ -175,6 +175,14 @@ public class DataExportPdfService {
 		com.ahmadre.hinata.user.SsoLink link = user.getSsoLink();
 		rows.add(kv(t(locale, "export.pdf.ssoLink"), link == null ? NONE
 				: link.provider() + " · " + link.subject() + " · " + fmt(link.linkedAt())));
+		List<com.ahmadre.hinata.user.SsoLink> socialLinks = user.getSocialLinks();
+		if (socialLinks.isEmpty()) {
+			rows.add(kv(t(locale, "export.pdf.socialLinks"), NONE));
+		}
+		for (com.ahmadre.hinata.user.SsoLink social : socialLinks) {
+			rows.add(kv(t(locale, "export.pdf.socialLinks"),
+					social.provider() + " · " + social.subject() + " · " + fmt(social.linkedAt())));
+		}
 		blocks.add(new ExportBlock.KeyValues(rows));
 	}
 

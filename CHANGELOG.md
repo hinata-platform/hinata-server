@@ -47,6 +47,17 @@ adheres to [Semantic Versioning](https://semver.org/).
   stored secret
 
 ### Added
+- Sign in with Apple and Google, through Hinata Connect. Off until an
+  administrator turns it on under Sign-in (`socialAppleEnabled`,
+  `socialGoogleEnabled`); Google needs Apple on as well. Connect must be
+  connected and the sender domain verified. With administrator approval on,
+  first sign-ins wait for an administrator; with allowed domains set, only
+  Google accounts of those domains come in without waiting.
+  An address that already has an account is never taken over: people link
+  Apple or Google from inside their account, confirmed with their password or
+  2FA code. Deleting an account revokes its grant at Apple. Mail to Apple
+  relay addresses goes out only once Connect confirms the sender is
+  registered with Apple
 - OpenBao Transit as key service for the master key
   (`HINATA_KMS_PROVIDER=openbao`, `HINATA_KMS_ADDRESS`, AppRole, Kubernetes or
   token sign-in). While `HINATA_DATA_SECRET` is also set, the server moves

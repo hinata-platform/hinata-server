@@ -26,12 +26,15 @@ public class SocialSignIn {
 	private final SessionService sessions;
 	private final TokenService tokens;
 	private final AuditService audit;
+	private final AppleTokens appleTokens;
 
-	public SocialSignIn(SocialAccounts accounts, SessionService sessions, TokenService tokens, AuditService audit) {
+	public SocialSignIn(SocialAccounts accounts, SessionService sessions, TokenService tokens, AuditService audit,
+			AppleTokens appleTokens) {
 		this.accounts = accounts;
 		this.sessions = sessions;
 		this.tokens = tokens;
 		this.audit = audit;
+		this.appleTokens = appleTokens;
 	}
 
 	/**
@@ -44,9 +47,15 @@ public class SocialSignIn {
 		try {
 			user = accounts.signIn(profile, invitation);
 		} catch (SignInRefusedException refused) {
+			// An account bound to this subject that may not come in yet, such as one waiting for
+			// approval, keeps Apple's grant too, so deleting it lets go of Apple.
+			if (refused.account() != null && refused.account().hasSocialLink(profile.provider())) {
+				appleTokens.keep(refused.account().getId(), profile);
+			}
 			refused(profile, refused, ip, userAgent);
 			throw refused;
 		}
+		appleTokens.keep(user.getId(), profile);
 		if (user.isTotpEnabled()) {
 			// The session starts once the second step is done; that records the sign-in as well.
 			audit.event(AuditAction.SOCIAL_SIGN_IN).actor(user).ip(ip).userAgent(userAgent)

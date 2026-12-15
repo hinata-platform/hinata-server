@@ -144,6 +144,19 @@ class SocialLinkIntegrationTest extends SocialIntegrationSupport {
 	}
 
 	@Test
+	void theDataReportNamesTheLinks() throws Exception {
+		User ada = withPassword("ada");
+		CONNECT.answer("/social/verify", 200, APPLE);
+		link(ada, password(PASSWORD)).andExpect(status().isOk());
+
+		mvc.perform(get("/api/v1/me/export").header("Authorization", bearer(ada)))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.profile.socialLinks[0].provider").value("apple"))
+				.andExpect(jsonPath("$.profile.socialLinks[0].subject").value("pw-ada"))
+				.andExpect(jsonPath("$.profile.passwordSet").value(true));
+	}
+
+	@Test
 	void anAuthenticatorCodeOrARecoveryCodeConfirmsALink() throws Exception {
 		User ada = user("ada");
 		String secret = totp.newSecret();

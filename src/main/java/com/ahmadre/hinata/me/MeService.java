@@ -318,6 +318,15 @@ public class MeService {
 		profile.put("timezone", user.getTimezone());
 		profile.put("origin", user.getOrigin().name());
 		profile.put("ssoLink", ssoLink(user));
+		profile.put("socialLinks", user.getSocialLinks().stream().map(link -> {
+			Map<String, Object> entry = new LinkedHashMap<>();
+			entry.put("provider", link.provider());
+			entry.put("issuer", link.issuer());
+			entry.put("subject", link.subject());
+			entry.put("linkedAt", link.linkedAt());
+			return entry;
+		}).toList());
+		profile.put("passwordSet", user.hasPassword());
 		profile.put("roles", user.getRoles().stream().map(Enum::name).sorted().toList());
 		profile.put("createdAt", user.getCreatedAt());
 		out.put("profile", profile);
