@@ -8,6 +8,16 @@ package com.ahmadre.hinata.auth.social;
 public class SocialGatewayException extends RuntimeException {
 
 	public static final String UNAVAILABLE = "unavailable";
+	/** Connect did not accept this server's credentials: a fault on this side, not the person's. */
+	public static final String UNAUTHORIZED = "unauthorized";
+	/** Connect does not serve this server now, such as while its domain is not verified. */
+	public static final String FORBIDDEN = "forbidden";
+	public static final String RATE_LIMITED = "rate_limited";
+
+	/** Whether the person can do nothing about it: Connect is down, or does not serve this server. */
+	public boolean onConnectsSide() {
+		return UNAVAILABLE.equals(code) || UNAUTHORIZED.equals(code) || FORBIDDEN.equals(code);
+	}
 
 	private final String code;
 

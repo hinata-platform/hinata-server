@@ -23,7 +23,6 @@ import jakarta.validation.constraints.Size;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.context.i18n.LocaleContextHolder;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
@@ -123,7 +122,9 @@ public class SocialController {
 		}
 		String origin = returnOrigin == null || returnOrigin.isBlank() ? null : validatedOrigin(returnOrigin);
 		verification.requireOffered(provider);
-		GatewayService.Credentials credentials = connect.credentials().orElseThrow();
+		// Read once: an enrolment removed since the check above is refused like one never made.
+		GatewayService.Credentials credentials = connect.credentials().orElseThrow(() -> ApiException.refusal(
+				HttpStatus.CONFLICT, "error.social.notOffered", Map.of("provider", provider)));
 		User invited = invite == null || invite.isBlank() ? null : invitations.resolve(invite);
 		SocialFlow flow = mongo.insert(SocialFlow.builder()
 				.id(randomId())
@@ -144,8 +145,9 @@ public class SocialController {
 			description = "Connect's redirect target. Redeems the one-time `grant` and sends the browser back "
 					+ "to the app that started the sign-in: `/auth-callback?code=…` (web) or "
 					+ "`<scheme>://auth-callback?code=…` (native), with `&link=1` for a link started from an "
-					+ "account. Failures go to `/login?ssoError=<code>` or `<scheme>://auth-callback?error=<code>`. "
-					+ "No authentication required.")
+					+ "account. Failures go to `/login?ssoError=<code>` or `<scheme>://auth-callback?error=<code>` "
+					+ "(`/auth-callback?error=<code>&link=1` on the web for a link). Every way back carries "
+					+ "`iss`, this server's origin. No authentication required.")
 	@SecurityRequirements
 	@GetMapping("/callback")
 	public void callback(@RequestParam(required = false) String grant,
@@ -178,13 +180,29 @@ public class SocialController {
 			failed(response, flow, "socialFailed");
 			return;
 		}
+		// Switched off, or withdrawn by Connect, while the person was at Apple or Google.
+		if (!verification.isOffered(flow.getProvider())) {
+			failed(response, flow, "notOffered");
+			return;
+		}
+		try {
+			complete(flow, grant, request, response);
+		} catch (RuntimeException ex) {
+			// Never a stack trace page in the person's browser: back into the app with a code.
+			log.warn("Social sign-in failed: {}", ex.getClass().getSimpleName());
+			failed(response, flow, "socialFailed");
+		}
+	}
+
+	private void complete(SocialFlow flow, String grant, HttpServletRequest request, HttpServletResponse response)
+			throws IOException {
 		SocialProfile profile;
 		try {
 			profile = socialGateway.redeem(grant);
 		} catch (SocialGatewayException ex) {
 			log.info("Social sign-in: Connect refused the grant ({})", ex.code());
-			failed(response, flow, SocialGatewayException.UNAVAILABLE.equals(ex.code()) ? "socialUnavailable"
-					: "socialFailed");
+			failed(response, flow, ex.onConnectsSide() || SocialGatewayException.RATE_LIMITED.equals(ex.code())
+					|| "provider_error".equals(ex.code()) ? "socialUnavailable" : "socialFailed");
 			return;
 		}
 		if (!flow.getProvider().equals(profile.provider())) {
@@ -196,8 +214,7 @@ public class SocialController {
 					+ "&link=1", null);
 			return;
 		}
-		// The first sign-in makes the account in the browser's language.
-		LocaleContextHolder.setLocale(request.getLocale());
+		// The first sign-in makes the account in the browser's language, as the locale resolver read it.
 		SocialSignIn.Result result;
 		try {
 			result = signIn.signIn(profile, invitationOf(flow), clientIp.resolve(request),
@@ -211,7 +228,7 @@ public class SocialController {
 		back(response, flow, "auth-callback?code=" + encode(code), null);
 	}
 
-	/** A nonce for the ID token the app is about to ask Apple or Google for. */
+	/** A nonce for the ID token the app is about to ask Apple or Google for, before it is bound. */
 	public record NonceResponse(String nonce) {
 	}
 
@@ -225,9 +242,12 @@ public class SocialController {
 	}
 
 	@Operation(summary = "Get a nonce for a native sign-in with Apple or Google",
-			description = "The ID token handed to `/native` must carry exactly this nonce. Valid for five minutes, "
-					+ "once, for this provider. 409 `error.social.notOffered` when this server does not offer the "
-					+ "provider. No authentication required.")
+			description = "Valid for five minutes, once, for this provider. The app hands Apple's or Google's sheet "
+					+ "not this value but `base64url(SHA-256(nonce + \"|\" + origin))` without padding, where "
+					+ "origin is `scheme://host[:port]` of the server it talks to, lower case, without a default "
+					+ "port; the ID token must carry that, and `/native` takes the nonce itself. 409 "
+					+ "`error.social.notOffered` when this server does not offer the provider. No authentication "
+					+ "required.")
 	@SecurityRequirements
 	@PostMapping("/{provider}/nonce")
 	public NonceResponse nonce(@PathVariable String provider) {
@@ -238,8 +258,9 @@ public class SocialController {
 	@Operation(summary = "Sign in with an ID token from Apple's or Google's own sheet",
 			description = "Answers like `/api/v1/auth/login`: the token pair, or `mfaRequired` with the `mfaToken` "
 					+ "for `/api/v1/auth/2fa`. 400 `error.social.invalidNonce` for a nonce this server did not "
-					+ "issue, or issued for another provider, used or expired; 401 `error.social.failed` with "
-					+ "`details.reason` when Connect refuses the token; 503 `error.social.unavailable`; 403 with "
+					+ "issue, or issued for another provider, used or expired; 400 `error.social.failed` with "
+					+ "`details.reason` when Connect refuses the token; 503 `error.social.unavailable` when Connect "
+					+ "cannot be asked, 429 when it is asked too often; 403 with "
 					+ "`details.code` naming why the account may not come in. No authentication required.")
 	@SecurityRequirements
 	@PostMapping("/{provider}/native")
@@ -300,7 +321,8 @@ public class SocialController {
 
 	/**
 	 * Back into the app that started [flow]: its web origin or its deep link, with [pathAndQuery]
-	 * after a success or [error] otherwise. Without a flow to ask, the native app's deep link.
+	 * after a success or [error] otherwise, and always {@code iss}, this server's origin. Without a
+	 * flow to ask, the native app's deep link.
 	 */
 	private void back(HttpServletResponse response, SocialFlow flow, String pathAndQuery, String error)
 			throws IOException {
@@ -316,7 +338,8 @@ public class SocialController {
 			target = origin != null ? origin + "/" + pathAndQuery
 					: properties.getApp().getCallbackScheme() + "://" + pathAndQuery;
 		}
-		response.sendRedirect(target);
+		// Which server this answer is from (RFC 9207): the app takes it only from the one it started at.
+		response.sendRedirect(target + (target.contains("?") ? "&" : "?") + "iss=" + encode(verification.origin()));
 	}
 
 	private String validatedOrigin(String candidate) {

@@ -48,7 +48,11 @@ public class PasswordResetService {
 		if (email == null || email.isBlank()) return;
 		users.findByEmailIgnoreCase(email.trim())
 				.filter(u -> !u.isSso() && u.isActive() && u.isEmailVerified()
-						&& u.getPasswordHash() != null
+						// An account that came in with Apple or Google may set its first password
+						// this way, as its owner reads the mail sent to it; not within a week of
+						// moving the address, which a stolen session can do on its own.
+						&& (u.getPasswordHash() != null
+								|| (!u.getSocialLinks().isEmpty() && !u.emailChangedWithinAWeek(Instant.now())))
 						// Silently, like every other refusal here: an address an administrator
 						// just set is not yet a way into the account, by any route (HIN-129).
 						&& !u.emailChangedByAdminWithinADay(Instant.now()))

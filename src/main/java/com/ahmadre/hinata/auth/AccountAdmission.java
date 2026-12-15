@@ -1,5 +1,6 @@
 package com.ahmadre.hinata.auth;
 
+import com.ahmadre.hinata.auth.social.SocialAvailability;
 import com.ahmadre.hinata.notification.GatewayService;
 import com.ahmadre.hinata.notification.NotificationService;
 import com.ahmadre.hinata.setup.ServerSettings;
@@ -33,8 +34,6 @@ public class AccountAdmission {
 	public static final String LDAP = "ldap";
 	/** Sign-in with Apple or Google (HP-24): one way, whichever of the two is on. */
 	public static final String SOCIAL = "social";
-	private static final String APPLE = "apple";
-	private static final String GOOGLE = "google";
 
 	private final AuthPolicy authPolicy;
 	private final SettingsService settings;
@@ -132,21 +131,22 @@ public class AccountAdmission {
 	 * Whether the first sign-in through Apple or Google ([provider]) has to wait for an
 	 * administrator (SPEC 6.7 point 5): always while approval is on for the instance; otherwise only
 	 * when domains are named and this person is in none of them. Google counts by [hostedDomain],
-	 * its {@code hd} claim, alone; an Apple address never matches, since anybody can pick it.
+	 * its {@code hd} claim, alone; the address never counts, since anybody can pick an Apple one
+	 * and Google's says nothing about the organisation.
 	 */
-	public boolean firstSignInWaits(String provider, String email, String hostedDomain) {
+	public boolean firstSocialSignInWaits(String provider, String hostedDomain) {
 		ServerSettings stored = settings.get();
 		if (authPolicy.requireAdminApproval(stored.getApp())) {
 			return true;
 		}
-		if (!APPLE.equals(provider) && !GOOGLE.equals(provider)) {
+		if (!SocialAvailability.APPLE.equals(provider) && !SocialAvailability.GOOGLE.equals(provider)) {
 			return true;
 		}
 		List<String> domains = domains(stored.getApp().getSocialAllowedDomains());
 		if (domains.isEmpty()) {
 			return false;
 		}
-		return !GOOGLE.equals(provider) || hostedDomain == null
+		return !SocialAvailability.GOOGLE.equals(provider) || hostedDomain == null
 				|| !domains.contains(hostedDomain.strip().toLowerCase(Locale.ROOT));
 	}
 

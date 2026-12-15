@@ -665,6 +665,7 @@ final class UgcInventory {
 			entry("social_flows.invitedUserId", system()),
 			entry("social_flows.provider", system()),
 			entry("social_flows.returnOrigin", system()),
+			entry("social_link_attempts.userId", system()),
 			entry("social_link_codes.appleClientId", system()),
 			entry("social_link_codes.appleRefreshToken", system()),
 			entry("social_link_codes.challenge", system()),

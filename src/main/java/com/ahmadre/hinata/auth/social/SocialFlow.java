@@ -50,7 +50,12 @@ public class SocialFlow {
 	/** Started from inside an account, to link Apple or Google there (SPEC 6.7 point 2). */
 	private boolean link;
 
-	@Indexed(expireAfter = "3600s")
+	/**
+	 * Gone soon after its {@link #LIFETIME_SECONDS}: a flow anyone can start without signing in
+	 * takes no more room than it must. Past its lifetime the callback still finds it until MongoDB
+	 * removes it, and answers {@code expired} rather than {@code invalidState}.
+	 */
+	@Indexed(expireAfter = "1200s")
 	private Instant createdAt;
 
 	/** When the callback used it up; null until then. */

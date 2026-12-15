@@ -78,6 +78,22 @@ class AccountDeletionSocialIntegrationTest extends SocialIntegrationSupport {
 				.andExpect(status().isNoContent());
 	}
 
+	/** Apple is let go of off the request: [check] holds within a few seconds. */
+	private static void eventually(Runnable check) throws InterruptedException {
+		long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+		while (true) {
+			try {
+				check.run();
+				return;
+			} catch (AssertionError ex) {
+				if (System.nanoTime() > deadline) {
+					throw ex;
+				}
+				Thread.sleep(50);
+			}
+		}
+	}
+
 	@Test
 	void aSignInKeepsAppleGrant() throws Exception {
 		User ada = signedInWithApple();
@@ -98,12 +114,14 @@ class AccountDeletionSocialIntegrationTest extends SocialIntegrationSupport {
 
 		deletesOwnAccount(ada);
 
-		assertThat(CONNECT.requests("/social/apple/revoke")).extracting(FakeConnect.Request::body)
-				.hasSize(2)
-				.anySatisfy(body -> assertThat(body).contains("v1.sealed-app"))
-				.anySatisfy(body -> assertThat(body).contains("v1.sealed-web"));
-		assertThat(mongo.getCollection("social_apple_tokens").countDocuments()).isZero();
 		assertThat(users.findById(ada.getId())).isEmpty();
+		eventually(() -> {
+			assertThat(CONNECT.requests("/social/apple/revoke")).extracting(FakeConnect.Request::body)
+					.hasSize(2)
+					.anySatisfy(body -> assertThat(body).contains("v1.sealed-app"))
+					.anySatisfy(body -> assertThat(body).contains("v1.sealed-web"));
+			assertThat(mongo.getCollection("social_apple_tokens").countDocuments()).isZero();
+		});
 	}
 
 	@Test
@@ -114,12 +132,14 @@ class AccountDeletionSocialIntegrationTest extends SocialIntegrationSupport {
 		deletesOwnAccount(ada);
 
 		assertThat(users.findById(ada.getId())).isEmpty();
-		assertThat(mongo.getCollection("social_apple_tokens").countDocuments()).isZero();
-		assertThat(mongo.find(Query.query(Criteria.where("action").is(AuditAction.SOCIAL_REVOKE_FAILED)),
-				AuditLog.class)).singleElement().satisfies(entry -> {
-					assertThat(entry.getTargetId()).isEqualTo(ada.getId());
-					assertThat(entry.getMetadata()).containsEntry("reason", "provider_error");
-				});
+		eventually(() -> {
+			assertThat(mongo.getCollection("social_apple_tokens").countDocuments()).isZero();
+			assertThat(mongo.find(Query.query(Criteria.where("action").is(AuditAction.SOCIAL_REVOKE_FAILED)),
+					AuditLog.class)).singleElement().satisfies(entry -> {
+						assertThat(entry.getTargetId()).isEqualTo(ada.getId());
+						assertThat(entry.getMetadata()).containsEntry("reason", "provider_error");
+					});
+		});
 	}
 
 	@Test
@@ -132,7 +152,9 @@ class AccountDeletionSocialIntegrationTest extends SocialIntegrationSupport {
 				.header("Authorization", "Bearer " + tokens.issue(admin).accessToken()))
 				.andExpect(status().isNoContent());
 
-		assertThat(CONNECT.requests("/social/apple/revoke")).hasSize(1);
-		assertThat(mongo.getCollection("social_apple_tokens").countDocuments()).isZero();
+		eventually(() -> {
+			assertThat(CONNECT.requests("/social/apple/revoke")).hasSize(1);
+			assertThat(mongo.getCollection("social_apple_tokens").countDocuments()).isZero();
+		});
 	}
 }

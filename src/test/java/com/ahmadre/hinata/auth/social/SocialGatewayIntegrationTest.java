@@ -75,7 +75,7 @@ class SocialGatewayIntegrationTest extends SocialIntegrationSupport {
 	@Test
 	void aGatewayThatDoesNotAnswerInTimeIsUnavailable() {
 		CONNECT.answer("/social/redeem", 200, PROFILE);
-		CONNECT.delay(SocialGateway.TIMEOUT.toMillis() + 1_000);
+		CONNECT.delay(socialGateway.timeout().toMillis() + 1_000);
 
 		assertThatThrownBy(() -> socialGateway.redeem("g")).isInstanceOfSatisfying(SocialGatewayException.class,
 				ex -> assertThat(ex.code()).isEqualTo("unavailable"));
@@ -100,8 +100,49 @@ class SocialGatewayIntegrationTest extends SocialIntegrationSupport {
 		CONNECT.answer("/register/status", 200, "{\"domainVerified\":true}");
 		assertThat(socialGateway.refresh()).isEqualTo(SocialGateway.Status.NONE);
 
-		// Unreachable: nothing is offered until it answers again.
-		CONNECT.answer("/register/status", 503, "{}");
+		// Refused: nothing is offered.
+		connectSays(STATUS_BOTH);
+		CONNECT.answer("/register/status", 401, "{\"error\":\"social_unauthorized\"}");
 		assertThat(socialGateway.refresh()).isEqualTo(SocialGateway.Status.NONE);
+	}
+
+	@Test
+	void aShortOutageKeepsWhatConnectLastSaid() {
+		CONNECT.answer("/register/status", 503, "{}");
+		assertThat(socialGateway.refresh()).isEqualTo(new SocialGateway.Status(true, true, true));
+
+		CONNECT.answer("/register/status", 200, "{}");
+		CONNECT.delay(socialGateway.timeout().toMillis() + 1_000);
+		assertThat(socialGateway.refresh()).isEqualTo(new SocialGateway.Status(true, true, true));
+	}
+
+	@Test
+	void withoutAnEnrolmentAnOutageHoldsNothing() {
+		ConnectEnrollments.remove(gateway, enrollments);
+		assertThat(socialGateway.refresh()).isEqualTo(SocialGateway.Status.NONE);
+	}
+
+	@Test
+	void refusedCredentialsAndLimitsHaveTheirOwnCodes() {
+		CONNECT.answer("/social/redeem", 429, "{\"error\":\"rate_limited\"}");
+		assertThatThrownBy(() -> socialGateway.redeem("g")).isInstanceOfSatisfying(SocialGatewayException.class,
+				ex -> assertThat(ex.code()).isEqualTo(SocialGatewayException.RATE_LIMITED));
+
+		CONNECT.answer("/social/redeem", 403, "{\"error\":\"social_forbidden\"}");
+		assertThatThrownBy(() -> socialGateway.redeem("g")).isInstanceOfSatisfying(SocialGatewayException.class,
+				ex -> assertThat(ex.onConnectsSide()).isTrue());
+
+		CONNECT.answer("/social/redeem", 401, "{\"error\":\"social_unauthorized\"}");
+		assertThatThrownBy(() -> socialGateway.redeem("g")).isInstanceOfSatisfying(SocialGatewayException.class,
+				ex -> assertThat(ex.code()).isEqualTo(SocialGatewayException.UNAUTHORIZED));
+	}
+
+	@Test
+	void aRefusalHasTheStatusAskedAgain() {
+		CONNECT.answer("/register/status", 200, "{\"domainVerified\":false}");
+		CONNECT.answer("/social/redeem", 403, "{\"error\":\"social_forbidden\"}");
+
+		assertThatThrownBy(() -> socialGateway.redeem("g")).isInstanceOf(SocialGatewayException.class);
+		assertThat(socialGateway.status()).isEqualTo(SocialGateway.Status.NONE);
 	}
 }

@@ -51,6 +51,9 @@ public class SocialSignIn {
 			// approval, keeps Apple's grant too, so deleting it lets go of Apple.
 			if (refused.account() != null && refused.account().hasSocialLink(profile.provider())) {
 				appleTokens.keep(refused.account().getId(), profile);
+			} else {
+				// No account holds this subject: nothing here would ever let go of the grant.
+				appleTokens.discard(profile);
 			}
 			refused(profile, refused, ip, userAgent);
 			throw refused;

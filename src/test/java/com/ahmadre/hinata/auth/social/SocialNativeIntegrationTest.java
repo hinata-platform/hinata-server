@@ -14,10 +14,14 @@ import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.http.MediaType;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,10 +47,12 @@ class SocialNativeIntegrationTest extends SocialIntegrationSupport {
 	SettingsService settings;
 	@Autowired
 	UserRepository users;
+	@Autowired
+	PasswordEncoder passwordEncoder;
 
 	@BeforeEach
 	void appleOffered() {
-		for (String collection : List.of("server_settings", "audit_log", "users", "social_nonces")) {
+		for (String collection : List.of("server_settings", "audit_log", "users", "social_nonces", "social_apple_tokens")) {
 			mongo.getCollection(collection).deleteMany(new Document());
 		}
 		ServerSettings stored = new ServerSettings();
@@ -82,7 +88,12 @@ class SocialNativeIntegrationTest extends SocialIntegrationSupport {
 				.andExpect(jsonPath("$.accessToken").isNotEmpty())
 				.andExpect(jsonPath("$.user.email").value("ada@example.org"));
 
-		assertThat(CONNECT.requests("/social/verify").getFirst().body()).contains("\"nonce\":\"" + nonce + "\"")
+		// Connect checks the token for the nonce bound to this server's origin, never the bare one.
+		byte[] bound = MessageDigest.getInstance("SHA-256")
+				.digest((nonce + "|http://localhost:8080").getBytes(StandardCharsets.UTF_8));
+		assertThat(CONNECT.requests("/social/verify").getFirst().body())
+				.contains("\"nonce\":\"" + Base64.getUrlEncoder().withoutPadding().encodeToString(bound) + "\"")
+				.doesNotContain(nonce)
 				.contains("\"authorizationCode\":\"code-1\"").contains("\"idToken\":\"id.token.value\"");
 	}
 
@@ -130,12 +141,26 @@ class SocialNativeIntegrationTest extends SocialIntegrationSupport {
 	@Test
 	void whatConnectRefusesIsSaidAsACode() throws Exception {
 		CONNECT.answer("/social/verify", 400, "{\"error\":\"social_nonce_mismatch\"}");
-		signIn("apple", apple(nonce("apple"))).andExpect(status().isUnauthorized())
+		signIn("apple", apple(nonce("apple"))).andExpect(status().isBadRequest())
 				.andExpect(jsonPath("$.details.code").value("error.social.failed"))
 				.andExpect(jsonPath("$.details.reason").value("nonce_mismatch"));
 
 		CONNECT.answer("/social/verify", 503, "{\"error\":\"social_unavailable\"}");
 		signIn("apple", apple(nonce("apple"))).andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.details.code").value("error.social.unavailable"));
+
+		// Connect does not take this server's credentials: nothing the person can fix.
+		CONNECT.answer("/social/verify", 401, "{\"error\":\"social_unauthorized\"}");
+		signIn("apple", apple(nonce("apple"))).andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.details.code").value("error.social.unavailable"));
+
+		// Apple or Google did not answer Connect: nothing wrong with the token.
+		CONNECT.answer("/social/verify", 502, "{\"error\":\"social_provider_error\"}");
+		signIn("apple", apple(nonce("apple"))).andExpect(status().isServiceUnavailable())
+				.andExpect(jsonPath("$.details.code").value("error.social.unavailable"));
+
+		CONNECT.answer("/social/verify", 429, "{\"error\":\"social_rate_limited\"}");
+		signIn("apple", apple(nonce("apple"))).andExpect(status().isTooManyRequests())
 				.andExpect(jsonPath("$.details.code").value("error.social.unavailable"));
 		assertThat(users.count()).isZero();
 	}
@@ -164,11 +189,53 @@ class SocialNativeIntegrationTest extends SocialIntegrationSupport {
 	}
 
 	@Test
-	void aRefusalSaysWhy() throws Exception {
+	void aRefusalSaysWhyAndLetsGoOfAGrantNoAccountKeeps() throws Exception {
 		user("ada");
 		CONNECT.answer("/social/verify", 200, PROFILE);
+		CONNECT.answer("/social/apple/revoke", 204, "");
 
 		signIn("apple", apple(nonce("apple"))).andExpect(status().isForbidden())
 				.andExpect(jsonPath("$.details.code").value("ssoAccountNotLinked"));
+
+		long deadline = System.currentTimeMillis() + 10_000;
+		while (CONNECT.requests("/social/apple/revoke").isEmpty() && System.currentTimeMillis() < deadline) {
+			Thread.sleep(50);
+		}
+		assertThat(CONNECT.requests("/social/apple/revoke")).singleElement()
+				.satisfies(request -> assertThat(request.body()).contains("v1.sealed"));
+		assertThat(mongo.getCollection("social_apple_tokens").countDocuments()).isZero();
+	}
+
+	@Test
+	void anInvitationIsCompletedNatively() throws Exception {
+		User invited = mongo.save(User.builder().email("neu@example.org").username("neu").displayName("Neu")
+				.origin(User.Origin.LOCAL).active(false).emailVerified(false).invitedAt(Instant.now())
+				.inviteTokenHash(passwordEncoder.encode("invite-secret"))
+				.inviteExpiresAt(Instant.now().plusSeconds(3600)).build());
+		CONNECT.answer("/social/verify", 200, PROFILE.replace("ada@example.org", "hidden@privaterelay.appleid.com"));
+
+		signIn("apple", "{\"idToken\":\"t\",\"authorizationCode\":\"c\",\"nonce\":\"" + nonce("apple")
+				+ "\",\"invite\":\"" + invited.getId() + ".invite-secret\"}").andExpect(status().isOk());
+
+		User joined = users.findById(invited.getId()).orElseThrow();
+		assertThat(joined.isActive()).isTrue();
+		assertThat(joined.hasSocialLink("apple")).isTrue();
+		assertThat(users.count()).isEqualTo(1);
+	}
+
+	@Test
+	void anAccountWaitingForApprovalKeepsItsGrant() throws Exception {
+		ServerSettings stored = settings.get();
+		stored.getApp().setRequireAdminApproval(true);
+		settings.save(stored);
+		CONNECT.answer("/social/verify", 200, PROFILE);
+
+		signIn("apple", apple(nonce("apple"))).andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.details.code").value("pendingApproval"));
+
+		User waiting = users.findBySocialLink("apple", "pw-ada").orElseThrow();
+		assertThat(mongo.find(Query.query(Criteria.where("userId").is(waiting.getId())), AppleToken.class))
+				.singleElement().satisfies(token -> assertThat(token.getSealed()).isEqualTo("v1.sealed"));
+		assertThat(CONNECT.requests("/social/apple/revoke")).isEmpty();
 	}
 }

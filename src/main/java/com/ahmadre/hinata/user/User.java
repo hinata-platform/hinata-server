@@ -313,6 +313,18 @@ public class User {
 	 */
 	private Instant emailChangedByAdminAt;
 
+	/**
+	 * When the person last confirmed a new sign-in address themselves, or null. An account without
+	 * a password gets no reset link for a week after that: a stolen session could otherwise move
+	 * the address and turn the session into a password (HP-24).
+	 */
+	private Instant emailChangedAt;
+
+	/** Whether the person changed the sign-in address themselves within the week before [now]. */
+	public boolean emailChangedWithinAWeek(Instant now) {
+		return emailChangedAt != null && emailChangedAt.isAfter(now.minus(java.time.Duration.ofDays(7)));
+	}
+
 	/** Whether an administrator changed the sign-in address within the day before [now]. */
 	public boolean emailChangedByAdminWithinADay(Instant now) {
 		return emailChangedByAdminAt != null && emailChangedByAdminAt.isAfter(now.minus(java.time.Duration.ofDays(1)));

@@ -297,7 +297,7 @@ public class MailService {
 	/**
 	 * Whether [to] is an address at Apple's private relay that this server may not send to: Apple
 	 * delivers only from senders registered with it, and Connect says whether this server's is
-	 * (SPEC 6.6). Such a mail is skipped and counted; push and in-app notices still reach the person.
+	 * (SPEC 6.6). Such a mail is skipped with a log line; push and in-app notices still reach the person.
 	 */
 	boolean heldAtAppleRelay(String to) {
 		if (!com.ahmadre.hinata.user.SocialAccounts.isRelayAddress(to)) {
@@ -312,8 +312,8 @@ public class MailService {
 		return true;
 	}
 
-	/** How many mails Apple's relay would have refused since the server started. */
-	public long relaySkipped() {
+	/** How many mails Apple's relay would have refused since the server started; what tests read. */
+	long relaySkipped() {
 		return relaySkipped.get();
 	}
 

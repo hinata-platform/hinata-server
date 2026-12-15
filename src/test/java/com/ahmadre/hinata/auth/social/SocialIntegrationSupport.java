@@ -59,6 +59,8 @@ abstract class SocialIntegrationSupport {
 	@DynamicPropertySource
 	static void connect(DynamicPropertyRegistry registry) {
 		registry.add("hinata.gateway.base-url", CONNECT::baseUrl);
+		registry.add("hinata.social.timeout", () -> "1s");
+		registry.add("hinata.social.refusal-refresh", () -> "0s");
 	}
 
 	@Autowired

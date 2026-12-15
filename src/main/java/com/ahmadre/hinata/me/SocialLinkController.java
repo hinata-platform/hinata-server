@@ -48,17 +48,19 @@ public class SocialLinkController {
 
 	@Operation(summary = "Link Apple or Google with a token from the app's own sheet",
 			description = "Takes a nonce from `/api/v1/auth/social/{provider}/nonce` and the ID token like the "
-					+ "native sign-in, plus `password` or `totpCode` (a code from the authenticator or a "
-					+ "recovery code). 400 `error.social.confirmationRequired` with `details.methods` when "
-					+ "neither is given; 403 `error.social.confirmationFailed` when it is wrong; 409 "
-					+ "`error.social.confirmationUnavailable` for an account with neither a password nor 2FA; "
+					+ "native sign-in, plus `password`, or for an account without one `totpCode` (a code "
+					+ "from the authenticator or a recovery code; only an authenticator set up before this "
+					+ "session began counts). 400 `error.social.confirmationRequired` with `details.methods` "
+					+ "(`password` or `totp`) when it is missing; 403 `error.social.confirmationFailed` when it "
+					+ "is wrong, 429 `error.auth.tooManyAttempts` after too many; 409 "
+					+ "`error.social.confirmationUnavailable` when the account can confirm neither way; "
 					+ "403 `error.social.linkNotAllowed` for an SSO account; 409 `error.social.alreadyLinked` or "
 					+ "`error.social.linkedElsewhere`; otherwise as the native sign-in.")
 	@PostMapping("/{provider}")
 	public SocialLinkService.Status link(@PathVariable String provider, @RequestBody @Valid NativeLinkRequest body) {
 		return links.linkNatively(currentUser.require(), provider,
 				new SocialLinkService.NativeToken(body.idToken(), body.authorizationCode(), body.nonce(), body.name()),
-				new SocialLinkService.Confirmation(body.password(), body.totpCode()));
+				new SocialLinkService.Confirmation(body.password(), body.totpCode(), currentUser.currentSessionId()));
 	}
 
 	@Operation(summary = "Complete a link started in the browser",
@@ -69,7 +71,7 @@ public class SocialLinkController {
 	@PostMapping("/link/complete")
 	public SocialLinkService.Status complete(@RequestBody @Valid CompleteLinkRequest body) {
 		return links.completeLink(currentUser.require(), body.code(), body.verifier(),
-				new SocialLinkService.Confirmation(body.password(), body.totpCode()));
+				new SocialLinkService.Confirmation(body.password(), body.totpCode(), currentUser.currentSessionId()));
 	}
 
 	@Operation(summary = "Remove the link to Apple or Google",

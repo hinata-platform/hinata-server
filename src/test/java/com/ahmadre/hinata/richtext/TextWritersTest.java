@@ -52,7 +52,8 @@ class TextWritersTest {
 	private static final Set<String> WRITERS = Set.of(
 			// Checked here.
 			ROOT + ".issue.IssueService", ROOT + ".article.ArticleService", ROOT + ".user.UserService",
-			ROOT + ".user.SsoAccounts", ROOT + ".admin.AdminUserService", ROOT + ".oauth.OAuthService",
+			ROOT + ".user.SsoAccounts", ROOT + ".user.SocialAccounts", ROOT + ".admin.AdminUserService",
+			ROOT + ".oauth.OAuthService",
 			ROOT + ".mailingest.EmailIngestService",
 			// Set a request's words on the entity and save it through a service above.
 			ROOT + ".issue.IssueController", ROOT + ".article.ArticleController", ROOT + ".mcp.IssueWriteTools",

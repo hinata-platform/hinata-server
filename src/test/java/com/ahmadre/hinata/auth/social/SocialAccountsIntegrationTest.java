@@ -2,6 +2,7 @@ package com.ahmadre.hinata.auth.social;
 
 import com.ahmadre.hinata.audit.AuditAction;
 import com.ahmadre.hinata.audit.AuditLog;
+import com.ahmadre.hinata.auth.PasswordResetService;
 import com.ahmadre.hinata.auth.SignInRefusal;
 import com.ahmadre.hinata.auth.SignInRefusedException;
 import com.ahmadre.hinata.auth.sso.SsoProfileMapper.SsoProfile;
@@ -12,6 +13,7 @@ import com.ahmadre.hinata.user.SocialAccounts;
 import com.ahmadre.hinata.user.SsoAccounts;
 import com.ahmadre.hinata.user.SsoIdentity;
 import com.ahmadre.hinata.user.SsoLink;
+import com.ahmadre.hinata.user.Suspension;
 import com.ahmadre.hinata.user.User;
 import com.ahmadre.hinata.user.UserRepository;
 import org.bson.Document;
@@ -50,6 +52,8 @@ class SocialAccountsIntegrationTest extends SocialIntegrationSupport {
 	UserRepository users;
 	@Autowired
 	SsoAccounts ssoAccounts;
+	@Autowired
+	PasswordResetService passwordReset;
 
 	@BeforeEach
 	void openInstance() {
@@ -118,6 +122,54 @@ class SocialAccountsIntegrationTest extends SocialIntegrationSupport {
 
 		assertThat(again.getId()).isEqualTo(created.getId());
 		assertThat(users.count()).isEqualTo(1);
+	}
+
+	@Test
+	void theSubjectIsLookedUpThroughItsIndex() {
+		accounts.signIn(apple("pw-ada", "ada@example.org", "Ada"), null);
+
+		Document plan = mongo.getCollection("users")
+				.find(Document.parse("{ 'socialLinks.subject': 'pw-ada', "
+						+ "'socialLinks': { $elemMatch: { 'provider': 'apple', 'subject': 'pw-ada' } } }"))
+				.explain();
+
+		assertThat(plan.toJson()).contains("\"IXSCAN\"").contains("\"indexName\": \"social_link\"")
+				.doesNotContain("\"COLLSCAN\"");
+		assertThat(users.findBySocialLink("apple", "pw-ada")).isPresent();
+		assertThat(users.findBySocialLink("google", "pw-ada")).isEmpty();
+	}
+
+	@Test
+	void anAccountThatCameInWithAppleCanAskForAPassword() {
+		User ada = accounts.signIn(apple("pw-ada", "ada@example.org", "Ada"), null);
+		assertThat(ada.getPasswordHash()).isNull();
+
+		passwordReset.requestByEmail("ada@example.org");
+
+		User reloaded = users.findById(ada.getId()).orElseThrow();
+		assertThat(reloaded.getPasswordResetTokenHash()).isNotNull();
+		assertThat(reloaded.getPasswordResetExpiresAt()).isAfter(Instant.now());
+	}
+
+	@Test
+	void aMovedAddressWaitsAWeekBeforeItCanSetAPassword() {
+		User ada = accounts.signIn(apple("pw-ada", "ada@example.org", "Ada"), null);
+		ada.setEmailChangedAt(Instant.now().minusSeconds(3600));
+		mongo.save(ada);
+
+		passwordReset.requestByEmail("ada@example.org");
+
+		assertThat(users.findById(ada.getId()).orElseThrow().getPasswordResetTokenHash()).isNull();
+	}
+
+	@Test
+	void anAccountWithNeitherPasswordNorLinkIsSentNothing() {
+		User ada = mongo.save(User.builder().username("ada").email("ada@example.org").displayName("Ada")
+				.emailVerified(true).roles(Set.of(Role.MEMBER)).build());
+
+		passwordReset.requestByEmail("ada@example.org");
+
+		assertThat(users.findById(ada.getId()).orElseThrow().getPasswordResetTokenHash()).isNull();
 	}
 
 	@Test
@@ -226,6 +278,17 @@ class SocialAccountsIntegrationTest extends SocialIntegrationSupport {
 
 		refused(() -> accounts.signIn(apple("pw-ada", "ada@example.org", null), null),
 				SignInRefusal.ACCOUNT_DEACTIVATED);
+	}
+
+	@Test
+	void aSuspendedAccountStaysOut() {
+		User created = accounts.signIn(apple("pw-ada", "ada@example.org", "Ada"), null);
+		created.setActive(false);
+		created.setSuspension(new Suspension(Instant.now().plusSeconds(3600), "c1", "m1", Instant.now()));
+		mongo.save(created);
+
+		refused(() -> accounts.signIn(apple("pw-ada", "ada@example.org", null), null),
+				SignInRefusal.ACCOUNT_SUSPENDED);
 	}
 
 	@Test

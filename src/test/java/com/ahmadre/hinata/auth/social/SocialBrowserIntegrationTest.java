@@ -43,6 +43,8 @@ class SocialBrowserIntegrationTest extends SocialIntegrationSupport {
 	private static final String VERIFIER = "a-verifier-only-the-starting-app-knows-0123456789";
 	private static final String CHALLENGE = challengeOf(VERIFIER);
 	private static final String WEB = "https://app.example.org";
+	/** This server's origin on every way back, so the app takes the answer only from where it started. */
+	private static final String ISS = "&iss=http%3A%2F%2Flocalhost%3A8080";
 
 	@Autowired
 	MockMvc mvc;
@@ -55,7 +57,7 @@ class SocialBrowserIntegrationTest extends SocialIntegrationSupport {
 
 	@BeforeEach
 	void bothOffered() {
-		for (String collection : List.of("server_settings", "audit_log", "users", "social_flows")) {
+		for (String collection : List.of("server_settings", "audit_log", "users", "social_flows", "sessions")) {
 			mongo.getCollection(collection).deleteMany(new Document());
 		}
 		ServerSettings stored = new ServerSettings();
@@ -100,7 +102,7 @@ class SocialBrowserIntegrationTest extends SocialIntegrationSupport {
 	}
 
 	private static String codeOf(String location) {
-		return URI.create(location).getQuery().replaceFirst("^code=", "");
+		return URI.create(location).getRawQuery().replaceFirst("^code=", "").replace(ISS, "");
 	}
 
 	@Test
@@ -154,7 +156,8 @@ class SocialBrowserIntegrationTest extends SocialIntegrationSupport {
 		CONNECT.answer("/social/redeem", 200, profile("google", "g-ada", "ada@example.org"));
 		String state = start("google", "return", WEB);
 
-		assertThat(callback("grant", "grant-1", "state", state)).startsWith(WEB + "/auth-callback?code=");
+		assertThat(callback("grant", "grant-1", "state", state)).startsWith(WEB + "/auth-callback?code=")
+				.endsWith(ISS);
 	}
 
 	@Test
@@ -163,7 +166,7 @@ class SocialBrowserIntegrationTest extends SocialIntegrationSupport {
 		String state = start("apple", "return", WEB);
 		callback("grant", "grant-1", "state", state);
 
-		assertThat(callback("grant", "grant-1", "state", state)).isEqualTo(WEB + "/login?ssoError=invalidState");
+		assertThat(callback("grant", "grant-1", "state", state)).isEqualTo(WEB + "/login?ssoError=invalidState" + ISS);
 		assertThat(CONNECT.requests("/social/redeem")).hasSize(1);
 		assertThat(users.count()).isEqualTo(1);
 	}
@@ -172,9 +175,9 @@ class SocialBrowserIntegrationTest extends SocialIntegrationSupport {
 	void anErrorFromConnectUsesUpTheFlow() throws Exception {
 		String state = start("apple");
 
-		assertThat(callback("error", "forbidden", "state", state)).isEqualTo("hinata://auth-callback?error=forbidden");
+		assertThat(callback("error", "forbidden", "state", state)).isEqualTo("hinata://auth-callback?error=forbidden" + ISS);
 		CONNECT.answer("/social/redeem", 200, profile("apple", "pw-ada", "ada@example.org"));
-		assertThat(callback("grant", "grant-1", "state", state)).isEqualTo("hinata://auth-callback?error=invalidState");
+		assertThat(callback("grant", "grant-1", "state", state)).isEqualTo("hinata://auth-callback?error=invalidState" + ISS);
 		assertThat(CONNECT.requests("/social/redeem")).isEmpty();
 	}
 
@@ -182,7 +185,7 @@ class SocialBrowserIntegrationTest extends SocialIntegrationSupport {
 	void cancellingIsSaidAsSuch() throws Exception {
 		String state = start("apple", "return", WEB);
 
-		assertThat(callback("error", "cancelled", "state", state)).isEqualTo(WEB + "/login?ssoError=cancelled");
+		assertThat(callback("error", "cancelled", "state", state)).isEqualTo(WEB + "/login?ssoError=cancelled" + ISS);
 	}
 
 	@Test
@@ -191,8 +194,8 @@ class SocialBrowserIntegrationTest extends SocialIntegrationSupport {
 		String state = start("apple");
 		String forged = "someone-elses-flow" + state.substring(state.indexOf('.'));
 
-		assertThat(callback("grant", "grant-1", "state", forged)).endsWith("error=invalidState");
-		assertThat(callback("grant", "grant-1")).endsWith("error=invalidState");
+		assertThat(callback("grant", "grant-1", "state", forged)).endsWith("error=invalidState" + ISS);
+		assertThat(callback("grant", "grant-1")).endsWith("error=invalidState" + ISS);
 		assertThat(CONNECT.requests("/social/redeem")).isEmpty();
 	}
 
@@ -201,7 +204,7 @@ class SocialBrowserIntegrationTest extends SocialIntegrationSupport {
 		String state = start("apple");
 		mongo.updateMulti(new Query(), Update.update("createdAt", Instant.now().minusSeconds(601)), "social_flows");
 
-		assertThat(callback("grant", "grant-1", "state", state)).isEqualTo("hinata://auth-callback?error=expired");
+		assertThat(callback("grant", "grant-1", "state", state)).isEqualTo("hinata://auth-callback?error=expired" + ISS);
 		assertThat(CONNECT.requests("/social/redeem")).isEmpty();
 	}
 
@@ -210,7 +213,7 @@ class SocialBrowserIntegrationTest extends SocialIntegrationSupport {
 		CONNECT.answer("/social/redeem", 200, profile("google", "g-ada", "ada@example.org"));
 		String state = start("apple");
 
-		assertThat(callback("grant", "grant-1", "state", state)).endsWith("error=socialFailed");
+		assertThat(callback("grant", "grant-1", "state", state)).endsWith("error=socialFailed" + ISS);
 		assertThat(users.count()).isZero();
 	}
 
@@ -219,7 +222,7 @@ class SocialBrowserIntegrationTest extends SocialIntegrationSupport {
 		CONNECT.answer("/social/redeem", 503, "{\"error\":\"social_unavailable\"}");
 		String state = start("apple");
 
-		assertThat(callback("grant", "grant-1", "state", state)).endsWith("error=socialUnavailable");
+		assertThat(callback("grant", "grant-1", "state", state)).endsWith("error=socialUnavailable" + ISS);
 	}
 
 	@Test
@@ -228,7 +231,7 @@ class SocialBrowserIntegrationTest extends SocialIntegrationSupport {
 		CONNECT.answer("/social/redeem", 200, profile("apple", "pw-ada", "ada@example.org"));
 		String state = start("apple");
 
-		assertThat(callback("grant", "grant-1", "state", state)).endsWith("error=ssoAccountNotLinked");
+		assertThat(callback("grant", "grant-1", "state", state)).endsWith("error=ssoAccountNotLinked" + ISS);
 		assertThat(mongo.find(Query.query(Criteria.where("action").is(AuditAction.SOCIAL_REFUSED)), AuditLog.class))
 				.singleElement()
 				.satisfies(entry -> assertThat(entry.getMetadata()).containsEntry("reason", "ssoAccountNotLinked")
@@ -268,6 +271,42 @@ class SocialBrowserIntegrationTest extends SocialIntegrationSupport {
 		assertThat(joined.isActive()).isTrue();
 		assertThat(joined.hasSocialLink("apple")).isTrue();
 		assertThat(mongo.getCollection("social_flows").find().first().toJson()).doesNotContain("invite-secret");
+	}
+
+	@Test
+	void aLinkFromTheBrowserMakesNoAccountAndSignsNoOneIn() throws Exception {
+		CONNECT.answer("/social/redeem", 200, profile("apple", "pw-ada", "ada@example.org"));
+		String state = start("apple", "link", "1");
+
+		String location = callback("grant", "grant-1", "state", state);
+
+		assertThat(location).startsWith("hinata://auth-callback?code=").contains("&link=1").endsWith(ISS);
+		assertThat(users.count()).isZero();
+		assertThat(mongo.getCollection("sessions").countDocuments()).isZero();
+		// The code is for /me/social/link/complete with the account's bearer, never a sign-in.
+		String code = codeOf(location).replace("&link=1", "");
+		assertThat(exchange(code, VERIFIER).getResponse().getStatus()).isEqualTo(400);
+	}
+
+	@Test
+	void aLinkThatFailsSaysItWasALink() throws Exception {
+		String web = start("apple", "link", "1", "return", WEB);
+		assertThat(callback("error", "cancelled", "state", web))
+				.isEqualTo(WEB + "/auth-callback?error=cancelled&link=1" + ISS);
+
+		String app = start("apple", "link", "1");
+		assertThat(callback("error", "cancelled", "state", app))
+				.isEqualTo("hinata://auth-callback?error=cancelled&link=1" + ISS);
+	}
+
+	@Test
+	void aProviderWithdrawnMeanwhileRedeemsNothing() throws Exception {
+		String state = start("apple");
+		connectSays("{\"domainVerified\":true}");
+
+		assertThat(callback("grant", "grant-1", "state", state))
+				.isEqualTo("hinata://auth-callback?error=notOffered" + ISS);
+		assertThat(CONNECT.requests("/social/redeem")).isEmpty();
 	}
 
 	private static String challengeOf(String verifier) {

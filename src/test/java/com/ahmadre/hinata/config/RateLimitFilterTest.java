@@ -110,6 +110,22 @@ class RateLimitFilterTest {
 	}
 
 	@Test
+	void connectsWayBackHasTheSsoBudgetNotTheSignInOne() throws Exception {
+		properties.getRateLimit().setSsoPerMinute(5);
+		for (int i = 0; i < 4; i++) {
+			call(LOGIN);
+		}
+		assertThat(call(LOGIN)).isEqualTo(HttpStatus.TOO_MANY_REQUESTS.value());
+
+		// The sign-in budget spent, the way back from Apple or Google still comes through.
+		for (int i = 0; i < 5; i++) {
+			assertThat(call("/api/v1/auth/social/callback")).isEqualTo(HttpStatus.OK.value());
+		}
+		// On a budget of its own all the same.
+		assertThat(call("/api/v1/auth/social/callback")).isEqualTo(HttpStatus.TOO_MANY_REQUESTS.value());
+	}
+
+	@Test
 	void anythingUnusualFallsBackToTheStrictBudget() throws Exception {
 		// Only the exact path is exempt: a trailing slash, a traversal attempt or
 		// a query-shaped suffix must not buy the larger budget.

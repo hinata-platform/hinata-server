@@ -17,9 +17,10 @@ import java.util.Base64;
 
 /**
  * The nonces of the native path (SPEC 6.7 point 1). The app asks for one before it opens Apple's or
- * Google's sheet; the ID token must carry exactly that nonce, and this server accepts it once and
- * for that provider only. A token made for another server carries that server's nonce and is
- * worthless here, although its audience is the same everywhere.
+ * Google's sheet, and this server accepts it once and for that provider only. The ID token carries
+ * it bound to this server's origin ({@link SocialVerification#bound}): the audience is the same for
+ * every server, so a token another server had the app sign, even for a nonce relayed from here,
+ * is worthless here.
  */
 @Service
 public class SocialNonces {

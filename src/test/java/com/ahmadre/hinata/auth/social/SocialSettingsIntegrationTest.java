@@ -191,6 +191,12 @@ class SocialSettingsIntegrationTest extends SocialIntegrationSupport {
 
 		connectSays("{}");
 		assertThat(meta.meta().socialSignIn()).isEqualTo(new MetaController.SocialSignIn(false, List.of()));
+
+		// Disconnected from Connect: nothing is offered, whatever Connect said before.
+		connectSays(STATUS_BOTH);
+		ConnectEnrollments.remove(gateway, enrollments);
+		socialGateway.refresh();
+		assertThat(meta.meta().socialSignIn()).isEqualTo(new MetaController.SocialSignIn(false, List.of()));
 	}
 
 	@Test
@@ -238,22 +244,22 @@ class SocialSettingsIntegrationTest extends SocialIntegrationSupport {
 	@Test
 	void theFirstSignInWaitsAtTheGateAndOutsideTheDomains() {
 		stored(true, true);
-		assertThat(admission.firstSignInWaits("google", "kim@example.org", "example.org")).isTrue();
-		assertThat(admission.firstSignInWaits("apple", "kim@example.org", null)).isTrue();
+		assertThat(admission.firstSocialSignInWaits("google", "example.org")).isTrue();
+		assertThat(admission.firstSocialSignInWaits("apple", null)).isTrue();
 
 		ServerSettings stored = settings.get();
 		stored.getApp().setRequireAdminApproval(false);
 		settings.save(stored);
-		assertThat(admission.firstSignInWaits("google", "kim@example.org", null)).as("no domains").isFalse();
-		assertThat(admission.firstSignInWaits("apple", "kim@privaterelay.appleid.com", null)).isFalse();
+		assertThat(admission.firstSocialSignInWaits("google", null)).as("no domains").isFalse();
+		assertThat(admission.firstSocialSignInWaits("apple", null)).isFalse();
 
 		stored.getApp().setSocialAllowedDomains(List.of("example.org"));
 		settings.save(stored);
-		assertThat(admission.firstSignInWaits("google", "kim@example.org", "example.org")).isFalse();
-		assertThat(admission.firstSignInWaits("google", "kim@example.org", null)).as("hd decides").isTrue();
-		assertThat(admission.firstSignInWaits("google", "kim@example.org", "elsewhere.example")).isTrue();
-		assertThat(admission.firstSignInWaits("apple", "kim@example.org", null)).as("Apple never matches").isTrue();
-		assertThat(admission.firstSignInWaits("kerberos", "kim@example.org", "example.org")).isTrue();
+		assertThat(admission.firstSocialSignInWaits("google", "example.org")).isFalse();
+		assertThat(admission.firstSocialSignInWaits("google", null)).as("hd decides").isTrue();
+		assertThat(admission.firstSocialSignInWaits("google", "elsewhere.example")).isTrue();
+		assertThat(admission.firstSocialSignInWaits("apple", null)).as("Apple never matches").isTrue();
+		assertThat(admission.firstSocialSignInWaits("kerberos", "example.org")).isTrue();
 	}
 
 	@Test

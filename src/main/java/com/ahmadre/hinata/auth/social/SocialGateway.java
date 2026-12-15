@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -17,6 +18,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -33,8 +35,12 @@ import java.util.concurrent.TimeUnit;
 @Service
 public class SocialGateway {
 
-	/** How long one call to Connect may take. A sign-in that hangs is worse than one that fails. */
-	static final Duration TIMEOUT = Duration.ofSeconds(5);
+	/**
+	 * How long a status Connect gave stays good while Connect cannot be reached: long enough that
+	 * a short outage does not hide the buttons or hold back relay mail, short enough that an offer
+	 * Connect has withdrawn meanwhile does not linger.
+	 */
+	static final Duration STATUS_HOLDS = Duration.ofHours(1);
 
 	private static final Logger log = LoggerFactory.getLogger(SocialGateway.class);
 	private static final ObjectMapper JSON = new ObjectMapper()
@@ -52,13 +58,31 @@ public class SocialGateway {
 	private final GatewayService gateway;
 	private final SocialKeys keys;
 	private final MailService mail;
-	private final HttpClient http = HttpClient.newBuilder().connectTimeout(TIMEOUT).build();
+	/** How long one call to Connect may take. A sign-in that hangs is worse than one that fails. */
+	private final Duration timeout;
+	private final HttpClient http;
 	private volatile Status status = Status.NONE;
+	/** When Connect last answered {@code /register/status}; null before the first answer. */
+	private volatile Instant answeredAt;
+	/** When a refusal last had the status asked again. */
+	private volatile Instant askedAfterRefusal = Instant.EPOCH;
+	/** After Connect refused this server on a sign-in, the status is asked again at most this often. */
+	private final Duration askAfterRefusalAtMostEvery;
 
-	public SocialGateway(GatewayService gateway, SocialKeys keys, MailService mail) {
+	public SocialGateway(GatewayService gateway, SocialKeys keys, MailService mail,
+			@Value("${hinata.social.timeout:5s}") Duration timeout,
+			@Value("${hinata.social.refusal-refresh:30s}") Duration askAfterRefusalAtMostEvery) {
 		this.gateway = gateway;
 		this.keys = keys;
 		this.mail = mail;
+		this.timeout = timeout;
+		this.askAfterRefusalAtMostEvery = askAfterRefusalAtMostEvery;
+		this.http = HttpClient.newBuilder().connectTimeout(timeout).build();
+	}
+
+	/** How long one call to Connect may take. */
+	Duration timeout() {
+		return timeout;
 	}
 
 	/** Trades a one-time grant from the browser path for the profile. */
@@ -99,7 +123,11 @@ public class SocialGateway {
 		return status;
 	}
 
-	/** Asks Connect again what it offers and keeps the answer; anything but an answer is {@link Status#NONE}. */
+	/**
+	 * Asks Connect again what it offers and keeps the answer. Without an enrolment, or when Connect
+	 * refuses, nothing is offered. When Connect cannot be reached, its last answer holds for
+	 * {@link #STATUS_HOLDS}: one timeout must not take the buttons away for ten minutes.
+	 */
 	@Scheduled(fixedDelay = 10, initialDelay = 10, timeUnit = TimeUnit.MINUTES)
 	public Status refresh() {
 		Status fresh;
@@ -110,11 +138,27 @@ public class SocialGateway {
 					&& answer.path("socialApple").asBoolean(false);
 			fresh = new Status(apple, apple && answer.path("socialGoogle").asBoolean(false),
 					answer.path("appleRelaySender").asBoolean(false));
+			answeredAt = Instant.now();
 		} catch (SocialGatewayException ex) {
-			fresh = Status.NONE;
+			Instant last = answeredAt;
+			boolean holds = SocialGatewayException.UNAVAILABLE.equals(ex.code()) && gateway.credentials().isPresent()
+					&& last != null && last.plus(STATUS_HOLDS).isAfter(Instant.now());
+			fresh = holds ? status : Status.NONE;
 		}
 		status = fresh;
 		return fresh;
+	}
+
+	/**
+	 * Connect refused this server on a sign-in: its credentials, or a domain no longer verified.
+	 * What it offers is asked again, so the buttons go rather than fail for ten minutes.
+	 */
+	private void refusedByConnect() {
+		Instant now = Instant.now();
+		if (!askedAfterRefusal.plus(askAfterRefusalAtMostEvery).isAfter(now)) {
+			askedAfterRefusal = now;
+			refresh();
+		}
 	}
 
 	@EventListener(ApplicationReadyEvent.class)
@@ -134,7 +178,7 @@ public class SocialGateway {
 		HttpResponse<String> response;
 		try {
 			HttpRequest request = HttpRequest.newBuilder(URI.create(gateway.baseUrl() + path))
-					.timeout(TIMEOUT)
+					.timeout(timeout)
 					.header("Content-Type", "application/json")
 					.header("X-Server-Id", credentials.serverId())
 					.header("X-Server-Secret", credentials.secret())
@@ -153,11 +197,20 @@ public class SocialGateway {
 			return read(response.body());
 		}
 		String error = read(response.body()).path("error").asText("");
+		if (code == 429) {
+			// Connect's own limit for social calls, or its limit in front of every endpoint.
+			throw new SocialGatewayException(SocialGatewayException.RATE_LIMITED);
+		}
 		if (code / 100 == 4 && error.startsWith("social_")) {
+			String refusal = error.substring("social_".length());
 			if (code == 401) {
 				log.warn("Connect refused this server's credentials on {}", path);
+				refusal = SocialGatewayException.UNAUTHORIZED;
 			}
-			throw new SocialGatewayException(error.substring("social_".length()));
+			if (!path.equals("/register/status") && (code == 401 || code == 403)) {
+				refusedByConnect();
+			}
+			throw new SocialGatewayException(refusal);
 		}
 		if (code == 502 && error.equals("social_provider_error")) {
 			throw new SocialGatewayException("provider_error");

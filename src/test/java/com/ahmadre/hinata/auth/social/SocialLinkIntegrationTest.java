@@ -4,6 +4,7 @@ import com.ahmadre.hinata.audit.AuditAction;
 import com.ahmadre.hinata.audit.AuditLog;
 import com.ahmadre.hinata.auth.TokenService;
 import com.ahmadre.hinata.me.RecoveryCodeService;
+import com.ahmadre.hinata.me.RefreshSession;
 import com.ahmadre.hinata.me.TotpService;
 import com.ahmadre.hinata.notification.Notification;
 import com.ahmadre.hinata.setup.ServerSettings;
@@ -26,6 +27,7 @@ import org.springframework.test.web.servlet.ResultActions;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
@@ -70,7 +72,7 @@ class SocialLinkIntegrationTest extends SocialIntegrationSupport {
 	@BeforeEach
 	void appleAndGoogleOffered() {
 		for (String collection : List.of("server_settings", "audit_log", "users", "social_nonces", "notifications",
-				"social_apple_tokens", "social_link_codes")) {
+				"social_apple_tokens", "social_link_codes", "sessions", "social_link_attempts")) {
 			mongo.getCollection(collection).deleteMany(new Document());
 		}
 		ServerSettings stored = new ServerSettings();
@@ -97,10 +99,32 @@ class SocialLinkIntegrationTest extends SocialIntegrationSupport {
 	}
 
 	private ResultActions link(User user, String confirmation) throws Exception {
+		return link(user, bearer(user), confirmation);
+	}
+
+	private ResultActions link(User user, String authorization, String confirmation) throws Exception {
 		String body = "{\"idToken\":\"id.token\",\"authorizationCode\":\"code-1\",\"nonce\":\"" + nonce() + "\""
 				+ (confirmation.isEmpty() ? "" : "," + confirmation) + "}";
-		return mvc.perform(post("/api/v1/me/social/apple").header("Authorization", bearer(user))
+		return mvc.perform(post("/api/v1/me/social/apple").header("Authorization", authorization)
 				.contentType(MediaType.APPLICATION_JSON).content(body));
+	}
+
+	/** A bearer for a session of [user] that began at [began]. */
+	private String bearerSince(User user, Instant began) {
+		RefreshSession session = mongo.save(RefreshSession.builder().userId(user.getId()).createdAt(began)
+				.lastActiveAt(began).expiresAt(began.plus(Duration.ofDays(30))).build());
+		return "Bearer " + tokens.issue(user, session.getId()).accessToken();
+	}
+
+	/** [username] without a password, with an authenticator set up at [enabledAt]; its recovery codes. */
+	private List<String> withAuthenticator(User user, Instant enabledAt) {
+		user.setTotpEnabled(true);
+		user.setTotpSecret(totp.newSecret());
+		user.setTotpEnabledAt(enabledAt);
+		List<String> codes = totp.newRecoveryCodes();
+		user.setRecoveryCodeHashes(new java.util.ArrayList<>(recoveryCodes.hashAll(codes)));
+		mongo.save(user);
+		return codes;
 	}
 
 	private static String password(String password) {
@@ -153,24 +177,74 @@ class SocialLinkIntegrationTest extends SocialIntegrationSupport {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.profile.socialLinks[0].provider").value("apple"))
 				.andExpect(jsonPath("$.profile.socialLinks[0].subject").value("pw-ada"))
-				.andExpect(jsonPath("$.profile.passwordSet").value(true));
+				.andExpect(jsonPath("$.profile.passwordSet").value(true))
+				.andExpect(jsonPath("$.profile.appleGrants[0].clientId").value("com.ahmadre.hinata"))
+				.andExpect(jsonPath("$.profile.appleGrants[0].createdAt").isNotEmpty())
+				.andExpect(jsonPath("$.profile.appleGrants[0].sealed").doesNotExist());
 	}
 
 	@Test
-	void anAuthenticatorCodeOrARecoveryCodeConfirmsALink() throws Exception {
+	void withoutAPasswordAnEarlierAuthenticatorConfirmsALink() throws Exception {
 		User ada = user("ada");
-		String secret = totp.newSecret();
-		ada.setTotpEnabled(true);
-		ada.setTotpSecret(secret);
-		List<String> codes = totp.newRecoveryCodes();
-		ada.setRecoveryCodeHashes(new java.util.ArrayList<>(recoveryCodes.hashAll(codes)));
-		ada = mongo.save(ada);
+		// An address at Apple's relay, with this server's sender not registered there: the mail
+		// waits, the notice in the app does not.
+		ada.setEmail("ada@privaterelay.appleid.com");
+		List<String> codes = withAuthenticator(ada, Instant.now().minus(Duration.ofDays(1)));
+		connectSays("{\"domainVerified\":true,\"socialApple\":true,\"socialGoogle\":true}");
 		CONNECT.answer("/social/verify", 200, APPLE);
 
-		link(ada, "\"totpCode\":\"" + codes.getFirst() + "\"").andExpect(status().isOk());
+		link(ada, bearerSince(ada, Instant.now().minus(Duration.ofHours(1))),
+				"\"totpCode\":\"" + codes.getFirst() + "\"").andExpect(status().isOk());
 
 		assertThat(reloaded(ada).hasSocialLink("apple")).isTrue();
 		assertThat(reloaded(ada).getRecoveryCodeHashes()).hasSize(codes.size() - 1);
+		assertThat(alerts(ada)).hasSize(1);
+	}
+
+	@Test
+	void anAuthenticatorSetUpInThisSessionConfirmsNothing() throws Exception {
+		User ada = user("ada");
+		List<String> codes = withAuthenticator(ada, Instant.now().minus(Duration.ofMinutes(5)));
+		String code = "\"totpCode\":\"" + codes.getFirst() + "\"";
+
+		link(ada, bearerSince(ada, Instant.now().minus(Duration.ofHours(1))), code)
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.details.code").value("error.social.confirmationUnavailable"));
+		// A token without a session cannot say when it began.
+		link(ada, code).andExpect(status().isConflict());
+		assertThat(CONNECT.requests("/social/verify")).isEmpty();
+		assertThat(reloaded(ada).getRecoveryCodeHashes()).hasSize(codes.size());
+	}
+
+	@Test
+	void anAccountWithAPasswordConfirmsWithItOnly() throws Exception {
+		User ada = withPassword("ada");
+		List<String> codes = withAuthenticator(ada, Instant.now().minus(Duration.ofDays(1)));
+
+		link(ada, bearerSince(ada, Instant.now()), "\"totpCode\":\"" + codes.getFirst() + "\"")
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.details.code").value("error.social.confirmationRequired"))
+				.andExpect(jsonPath("$.details.methods").value("password"));
+		assertThat(reloaded(ada).getRecoveryCodeHashes()).hasSize(codes.size());
+	}
+
+	@Test
+	void tooManyWrongConfirmationsStopTheGuessing() throws Exception {
+		User ada = withPassword("ada");
+		CONNECT.answer("/social/verify", 200, APPLE);
+
+		int refused = 0;
+		while (refused < 20) {
+			int status = link(ada, password("wrong")).andReturn().getResponse().getStatus();
+			if (status == 429) {
+				break;
+			}
+			assertThat(status).isEqualTo(403);
+			refused++;
+		}
+		assertThat(refused).isBetween(1, 19);
+		link(ada, password(PASSWORD)).andExpect(status().isTooManyRequests());
+		assertThat(reloaded(ada).getSocialLinks()).isEmpty();
 	}
 
 	@Test
@@ -178,11 +252,20 @@ class SocialLinkIntegrationTest extends SocialIntegrationSupport {
 		User ada = withPassword("ada");
 		CONNECT.answer("/social/verify", 200, APPLE);
 
+		CONNECT.answer("/social/apple/revoke", 204, "");
 		link(ada, password("wrong")).andExpect(status().isForbidden())
 				.andExpect(jsonPath("$.details.code").value("error.social.confirmationFailed"));
 
 		assertThat(reloaded(ada).getSocialLinks()).isEmpty();
 		assertThat(audits(AuditAction.SOCIAL_REFUSED)).hasSize(1);
+		// The grant Apple gave for the refused link is let go of, off the request.
+		long deadline = System.currentTimeMillis() + 10_000;
+		while (CONNECT.requests("/social/apple/revoke").isEmpty() && System.currentTimeMillis() < deadline) {
+			Thread.sleep(50);
+		}
+		assertThat(CONNECT.requests("/social/apple/revoke")).singleElement()
+				.satisfies(request -> assertThat(request.body()).contains("v1.sealed"));
+		assertThat(mongo.getCollection("social_apple_tokens").countDocuments()).isZero();
 	}
 
 	@Test

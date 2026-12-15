@@ -5,6 +5,7 @@ import com.ahmadre.hinata.audit.AuditService;
 import com.ahmadre.hinata.auth.AccountAdmission;
 import com.ahmadre.hinata.auth.SignInRefusal;
 import com.ahmadre.hinata.auth.SignInRefusedException;
+import com.ahmadre.hinata.auth.social.SocialAvailability;
 import com.ahmadre.hinata.auth.social.SocialProfile;
 import com.ahmadre.hinata.common.Languages;
 import com.ahmadre.hinata.richtext.TextCheck;
@@ -39,7 +40,6 @@ public class SocialAccounts {
 
 	/** The field of {@link User#getSocialLinks()}, for the targeted writes below. */
 	static final String SOCIAL_LINKS = "socialLinks";
-	private static final String GOOGLE = "google";
 	private static final String RELAY_DOMAIN = "@privaterelay.appleid.com";
 
 	private final UserRepository users;
@@ -89,7 +89,7 @@ public class SocialAccounts {
 			throw new SignInRefusedException(SignInRefusal.SSO_NO_EMAIL, null);
 		}
 		// Apple's addresses are confirmed by Apple; Google says so per address.
-		if (GOOGLE.equals(profile.provider()) && !profile.emailVerified()) {
+		if (SocialAvailability.GOOGLE.equals(profile.provider()) && !profile.emailVerified()) {
 			throw new SignInRefusedException(SignInRefusal.SSO_EMAIL_NOT_VERIFIED, null);
 		}
 		if (users.existsByEmailIgnoreCase(profile.email())) {
@@ -229,7 +229,7 @@ public class SocialAccounts {
 		if (Languages.SUPPORTED.contains(lang)) {
 			builder.locale(lang);
 		}
-		boolean waits = admission.firstSignInWaits(profile.provider(), email, profile.hostedDomain());
+		boolean waits = admission.firstSocialSignInWaits(profile.provider(), profile.hostedDomain());
 		if (waits) {
 			builder.active(false).awaitingApproval(true);
 		}
