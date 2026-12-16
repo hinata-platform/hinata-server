@@ -1,5 +1,6 @@
 package com.ahmadre.hinata.auth.sso;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.ahmadre.hinata.common.ApiException;
 import com.ahmadre.hinata.config.HinataProperties;
 import com.ahmadre.hinata.setup.ServerSettings;
@@ -89,7 +90,12 @@ public class SsoController {
 	public record ExchangeRequest(@NotBlank String code, String verifier) {
 	}
 
-	public record ExchangeResponse(String accessToken, String refreshToken, long expiresIn) {
+	/**
+	 * The token pair, or, after a sign-in with Apple or Google into an account with two-factor
+	 * sign-in, only [mfaToken]: the app completes the sign-in at {@code /api/v1/auth/2fa} (HP-24).
+	 */
+	public record ExchangeResponse(String accessToken, String refreshToken, long expiresIn,
+			@JsonInclude(JsonInclude.Include.NON_NULL) String mfaToken) {
 	}
 
 	/**
@@ -106,12 +112,16 @@ public class SsoController {
 	@SecurityRequirements
 	@PostMapping("/exchange")
 	public ExchangeResponse exchange(@RequestBody @Valid ExchangeRequest request) {
-		TokenService.TokenPair pair = handoff.redeem(request.code(), request.verifier());
-		if (pair == null) {
+		SsoHandoffService.Redeemed redeemed = handoff.redeemAny(request.code(), request.verifier());
+		if (redeemed == null) {
 			throw ApiException.badRequest("error.sso.invalidCode");
 		}
+		if (redeemed.mfaToken() != null) {
+			return new ExchangeResponse(null, null, 0, redeemed.mfaToken());
+		}
+		TokenService.TokenPair pair = redeemed.tokens();
 		return new ExchangeResponse(pair.accessToken(), pair.refreshToken(),
-				pair.expiresInSeconds());
+				pair.expiresInSeconds(), null);
 	}
 
 	@Operation(summary = "List enabled SSO providers", description = "Used by the app to render SSO login buttons. No authentication required.")

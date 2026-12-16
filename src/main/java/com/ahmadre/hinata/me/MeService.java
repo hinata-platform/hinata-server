@@ -2,6 +2,7 @@ package com.ahmadre.hinata.me;
 
 import com.ahmadre.hinata.audit.AuditAction;
 import com.ahmadre.hinata.audit.AuditService;
+import com.ahmadre.hinata.auth.social.AppleTokens;
 import com.ahmadre.hinata.common.ApiException;
 import com.ahmadre.hinata.common.Languages;
 import com.ahmadre.hinata.config.HinataProperties;
@@ -45,6 +46,7 @@ public class MeService {
 	private static final String ISSUER = "hinata";
 
 	private final UserRepository users;
+	private final AppleTokens appleTokens;
 	private final UserService userService;
 	private final PasswordEncoder passwordEncoder;
 	private final SessionService sessions;
@@ -143,6 +145,7 @@ public class MeService {
 			throw ApiException.conflict("error.user.emailInUse");
 		}
 		user.setEmail(user.getPendingEmail());
+		user.setEmailChangedAt(Instant.now());
 		user.setPendingEmail(null);
 		user.setEmailVerified(true);
 		user.setEmailChangeTokenHash(null);
@@ -318,6 +321,17 @@ public class MeService {
 		profile.put("timezone", user.getTimezone());
 		profile.put("origin", user.getOrigin().name());
 		profile.put("ssoLink", ssoLink(user));
+		profile.put("socialLinks", user.getSocialLinks().stream().map(link -> {
+			Map<String, Object> entry = new LinkedHashMap<>();
+			entry.put("provider", link.provider());
+			entry.put("issuer", link.issuer());
+			entry.put("subject", link.subject());
+			entry.put("linkedAt", link.linkedAt());
+			return entry;
+		}).toList());
+		profile.put("passwordSet", user.hasPassword());
+		// Which Apple grants this server holds for the account; the sealed token stays out.
+		profile.put("appleGrants", appleTokens.held(user.getId()));
 		profile.put("roles", user.getRoles().stream().map(Enum::name).sorted().toList());
 		profile.put("createdAt", user.getCreatedAt());
 		out.put("profile", profile);

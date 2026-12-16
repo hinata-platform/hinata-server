@@ -69,7 +69,7 @@ public class AuthController {
 			return from(user, null);
 		}
 
-		static UserResponse from(User user, HouseRules rules) {
+		public static UserResponse from(User user, HouseRules rules) {
 			return new UserResponse(user.getId(), user.getEmail(), user.getUsername(),
 					user.getDisplayName(),
 					user.getRoles().stream().map(Enum::name).collect(Collectors.toSet()),

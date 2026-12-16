@@ -22,6 +22,13 @@ public enum AuditAction {
 	MFA_FAILURE(AUTHENTICATION, WARNING, true),
 	SSO_LOGIN(AUTHENTICATION, INFO, true),
 	SSO_LINKED(AUTHENTICATION, NOTICE, true),
+	// HP-24: sign-in with Apple or Google, an account bound to or freed from one, and a refusal.
+	SOCIAL_SIGN_IN(AUTHENTICATION, INFO, true),
+	SOCIAL_LINKED(AUTHENTICATION, NOTICE, true),
+	SOCIAL_UNLINKED(AUTHENTICATION, NOTICE, true),
+	SOCIAL_REFUSED(AUTHENTICATION, WARNING, true),
+	// Apple could not be told to forget an account's grant; the grant is dropped all the same.
+	SOCIAL_REVOKE_FAILED(AUTHENTICATION, WARNING, true),
 	SESSION_REVOKED(AUTHENTICATION, NOTICE, true),
 
 	// --- Account (self-service) ---------------------------------------------
@@ -391,9 +398,11 @@ public enum AuditAction {
 	 * affected by it may ask about, so its record cannot depend on a setting. Since HIN-172 also
 	 * every suspension, its lifting and its end. Since HIN-175 every version of the house rules,
 	 * which a person's acceptance proves, and every change to who gets in without approval.
+	 * Since HP-24 every Apple or Google identity bound to an account or freed from it.
 	 */
 	public static final java.util.Set<AuditAction> ALWAYS_RECORDED =
 			java.util.EnumSet.of(USER_ROLE_CHANGED, USER_EMAIL_CHANGED, SSO_LINKED, USER_SSO_LINK_REMOVED,
+					SOCIAL_LINKED, SOCIAL_UNLINKED,
 					MODERATION_CASE_CREATED, MODERATION_CASE_CLAIMED, MODERATION_REPORTER_REVEALED,
 					MODERATION_EVIDENCE_REVEALED, MODERATION_EVIDENCE_VIEWED, MODERATION_DECIDED,
 					MODERATION_RESTORED, MODERATION_APPEAL_RECORDED, MODERATION_APPEAL_DECIDED,

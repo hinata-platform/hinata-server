@@ -19,6 +19,14 @@ public interface UserRepository extends MongoRepository<User, String> {
 	@Query("{ 'ssoLink.provider': ?0, 'ssoLink.issuer': ?1, 'ssoLink.subject': ?2 }")
 	Optional<User> findBySsoLink(String provider, String issuer, String subject);
 
+	/**
+	 * The account bound to [subject] at Apple or Google ([provider]), served by the {@code social_link}
+	 * index. The equality on {@code socialLinks.subject} is what lets MongoDB use that partial index:
+	 * {@code $elemMatch} alone does not imply its filter, and the query would read every account.
+	 */
+	@Query("{ 'socialLinks.subject': ?1, 'socialLinks': { $elemMatch: { 'provider': ?0, 'subject': ?1 } } }")
+	Optional<User> findBySocialLink(String provider, String subject);
+
 	boolean existsByEmailIgnoreCase(String email);
 
 	boolean existsByUsernameIgnoreCase(String username);

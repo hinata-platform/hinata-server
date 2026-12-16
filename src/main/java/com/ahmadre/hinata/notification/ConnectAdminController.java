@@ -3,6 +3,7 @@ package com.ahmadre.hinata.notification;
 import com.ahmadre.hinata.audit.AuditAction;
 import com.ahmadre.hinata.audit.AuditService;
 import com.ahmadre.hinata.auth.CurrentUser;
+import com.ahmadre.hinata.auth.social.SocialGateway;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -34,11 +35,15 @@ public class ConnectAdminController {
 	private final GatewayService gateway;
 	private final AuditService audit;
 	private final CurrentUser currentUser;
+	private final SocialGateway socialGateway;
 
 	@GetMapping
 	public GatewayService.ConnectStatus status() {
-		// Refresh opportunistically so the admin sees live verification state.
-		return gateway.refreshStatus();
+		// Refresh opportunistically so the admin sees live verification state, and what Connect
+		// offers for social sign-in with it.
+		GatewayService.ConnectStatus status = gateway.refreshStatus();
+		socialGateway.refresh();
+		return status;
 	}
 
 	public record EnrollRequest(@NotBlank @Size(max = 256) String token) {
@@ -52,6 +57,7 @@ public class ConnectAdminController {
 					.actor(currentUser.require())
 					.meta("serverId", status.serverId())
 					.log();
+			socialGateway.refresh();
 			return status;
 		} catch (IllegalArgumentException e) {
 			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "enrollment rejected");
@@ -68,6 +74,7 @@ public class ConnectAdminController {
 				.actor(currentUser.require())
 				.meta("serverId", serverId == null ? "-" : serverId)
 				.log();
+		socialGateway.refresh();
 		return gateway.status();
 	}
 

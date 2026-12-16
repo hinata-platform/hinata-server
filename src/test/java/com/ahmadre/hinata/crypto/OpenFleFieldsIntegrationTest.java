@@ -3,6 +3,9 @@ package com.ahmadre.hinata.crypto;
 import com.ahmadre.hinata.common.TestMongo;
 import com.ahmadre.hinata.git.GitOAuthSession;
 import com.ahmadre.hinata.mailingest.IngestConnection;
+import com.ahmadre.hinata.auth.social.AppleToken;
+import com.ahmadre.hinata.auth.social.SocialLinkCode;
+import com.ahmadre.hinata.auth.social.SocialKey;
 import com.ahmadre.hinata.notification.ConnectEnrollment;
 import com.ahmadre.hinata.project.Project;
 import com.ahmadre.hinata.setup.ServerSettings;
@@ -85,7 +88,7 @@ class OpenFleFieldsIntegrationTest {
 		}
 		earlier = new MongoTemplate(rawClient, mongo.getDb().getName());
 		for (String collection : List.of("users", "ingest_connections", "connect_enrollment", "server_settings",
-				"projects", "git_oauth_sessions")) {
+				"projects", "git_oauth_sessions", "social_key", "social_apple_tokens")) {
 			mongo.remove(new Query(), collection);
 		}
 	}
@@ -148,6 +151,18 @@ class OpenFleFieldsIntegrationTest {
 		ConnectEnrollment enrollment = new ConnectEnrollment();
 		enrollment.setSecret("gateway-hmac-secret");
 		mongo.save(enrollment);
+		SocialKey socialKey = new SocialKey();
+		socialKey.setPairwiseKey("social-pairwise-key");
+		mongo.save(socialKey);
+		AppleToken appleToken = new AppleToken();
+		appleToken.setId("a1");
+		appleToken.setUserId("u1");
+		appleToken.setClientId("com.example.app");
+		appleToken.setSealed("apple-sealed-grant");
+		mongo.save(appleToken);
+		mongo.save(SocialLinkCode.builder().code("l1").challenge("c").provider("apple").subject("pw-ada")
+				.email("ada@privaterelay.appleid.com").name("Ada").appleRefreshToken("apple-link-grant")
+				.createdAt(java.time.Instant.now()).build());
 		mongo.save(Project.builder().id("p1").key("P1").name("P")
 				.git(Project.Git.builder().id("g1").provider("github").token("ghp_main").webhookSecret("whsec_main").build())
 				.extraRepos(new ArrayList<>(List.of(Project.Git.builder().id("g2").provider("gitlab").token("glpat_extra").build())))
@@ -171,6 +186,13 @@ class OpenFleFieldsIntegrationTest {
 		assertThat(mongo.findById("c1", IngestConnection.class).getPassword()).isEqualTo("imap-pw");
 		assertThat(mongo.findById(ConnectEnrollment.SINGLETON_ID, ConnectEnrollment.class).getSecret())
 				.isEqualTo("gateway-hmac-secret");
+		assertThat(mongo.findById(SocialKey.SINGLETON_ID, SocialKey.class).getPairwiseKey())
+				.isEqualTo("social-pairwise-key");
+		assertThat(mongo.findById("a1", AppleToken.class).getSealed()).isEqualTo("apple-sealed-grant");
+		SocialLinkCode linkCode = mongo.findById("l1", SocialLinkCode.class);
+		assertThat(linkCode.getEmail()).isEqualTo("ada@privaterelay.appleid.com");
+		assertThat(linkCode.getName()).isEqualTo("Ada");
+		assertThat(linkCode.getAppleRefreshToken()).isEqualTo("apple-link-grant");
 		Project project = mongo.findById("p1", Project.class);
 		assertThat(project.getGit().getToken()).isEqualTo("ghp_main");
 		assertThat(project.getGit().getWebhookSecret()).isEqualTo("whsec_main");

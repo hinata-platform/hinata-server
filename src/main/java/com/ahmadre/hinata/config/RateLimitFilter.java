@@ -57,6 +57,9 @@ public class RateLimitFilter extends OncePerRequestFilter {
 	 */
 	private static final String REFRESH_PATH = "/api/v1/auth/refresh";
 
+	/** Where Connect sends the browser back after a sign-in with Apple or Google (HP-24). */
+	private static final String SOCIAL_CALLBACK = "/api/v1/auth/social/callback";
+
 	private final HinataProperties properties;
 	private final com.ahmadre.hinata.auth.SecurityPolicy securityPolicy;
 	private final ClientIpResolver clientIpResolver;
@@ -108,6 +111,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
 		else if (REFRESH_PATH.equals(uri)) {
 			bucket = refreshBuckets.computeIfAbsent(ip,
 					k -> newBucket(properties.getRateLimit().getRefreshPerMinute()));
+		}
+		// Connect's way back after a sign-in with Apple or Google: like the identity provider's
+		// callback below, not a credential anybody guesses, and it follows its own start.
+		else if (SOCIAL_CALLBACK.equals(uri)) {
+			bucket = ssoBuckets.computeIfAbsent(ip,
+					k -> newBucket(properties.getRateLimit().getSsoPerMinute()));
 		}
 		else if (uri.startsWith("/api/v1/auth/") && !PUBLIC_AUTH_LOOKUPS.contains(uri)) {
 			bucket = authBuckets.computeIfAbsent(ip,

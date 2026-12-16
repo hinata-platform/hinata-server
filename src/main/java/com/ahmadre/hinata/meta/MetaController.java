@@ -1,5 +1,6 @@
 package com.ahmadre.hinata.meta;
 
+import com.ahmadre.hinata.auth.social.SocialAvailability;
 import com.ahmadre.hinata.common.FeatureFlags;
 import com.ahmadre.hinata.config.HinataProperties;
 import com.ahmadre.hinata.setup.BrandLogoService;
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.time.Duration;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 
 @Tag(name = "Public", description = "Unauthenticated server metadata")
@@ -39,6 +41,7 @@ public class MetaController {
 	private final com.ahmadre.hinata.setup.OperatorContact operatorContact;
 	private final ObjectProvider<HouseRules> houseRules;
 	private final com.ahmadre.hinata.storage.UploadGate uploadGate;
+	private final SocialAvailability socialAvailability;
 
 	/**
 	 * What the server's moderation can do, for the app to offer reporting and blocking (HIN-26):
@@ -70,7 +73,17 @@ public class MetaController {
 			 */
 			boolean shiftPlanningAvailable,
 			/** Moderation's version and the operator's published contact (HIN-26). */
-			ModerationMeta moderation) {
+			ModerationMeta moderation,
+			/** Sign-in with Apple and Google, as far as this server offers it (HP-24). */
+			SocialSignIn socialSignIn) {
+	}
+
+	/**
+	 * The social sign-ins offered here: {@code []}, {@code ["apple"]} or {@code ["apple", "google"]},
+	 * never Google alone. Not in {@code /auth/sso/providers}: the published app would show those as
+	 * generic buttons.
+	 */
+	public record SocialSignIn(boolean enabled, List<String> providers) {
 	}
 
 	/**
@@ -126,7 +139,13 @@ public class MetaController {
 				templatePolicy.defaultBasis().name(),
 				// By flag name rather than by class: meta is core and knows no module.
 				featureFlags.available(SHIFT_PLANNING_FLAG),
-				moderationMeta());
+				moderationMeta(),
+				socialSignIn());
+	}
+
+	private SocialSignIn socialSignIn() {
+		List<String> offered = socialAvailability.offered();
+		return new SocialSignIn(!offered.isEmpty(), offered);
 	}
 
 	private ModerationMeta moderationMeta() {

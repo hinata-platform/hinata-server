@@ -228,7 +228,7 @@ class ShiftNotificationTest {
 	@Test
 	void theMailRendersTheEyebrowNotItsKey() {
 		SpringTemplateEngine engine = EmailFixtures.engine();
-		MailService real = new MailService(null, null, null, EmailFixtures.settings(), EmailFixtures.brandLogo());
+		MailService real = new MailService(null, null, null, EmailFixtures.settings(), EmailFixtures.brandLogo(), null);
 		for (String locale : List.of("de", "en")) {
 			for (Notification.Type type : shiftTypes()) {
 				Map<String, Object> model = EmailFixtures.model("email/notification", locale);

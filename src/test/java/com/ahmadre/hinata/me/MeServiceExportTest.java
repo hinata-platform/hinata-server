@@ -3,6 +3,7 @@ package com.ahmadre.hinata.me;
 import com.ahmadre.hinata.audit.AuditService;
 import com.ahmadre.hinata.auth.PasswordResetService;
 import com.ahmadre.hinata.auth.TokenService;
+import com.ahmadre.hinata.auth.social.AppleTokens;
 import com.ahmadre.hinata.common.UserWordsFixture;
 import com.ahmadre.hinata.config.HinataProperties;
 import com.ahmadre.hinata.notification.GatewayService;
@@ -33,7 +34,7 @@ class MeServiceExportTest {
 		TeamRepository teams = mock(TeamRepository.class);
 		when(teams.findByMembersUserId("u-1")).thenReturn(List.of());
 		ProjectService projects = mock(ProjectService.class);
-		MeService me = new MeService(mock(UserRepository.class), mock(UserService.class),
+		MeService me = new MeService(mock(UserRepository.class), mock(AppleTokens.class), mock(UserService.class),
 				mock(PasswordEncoder.class), sessions, mock(TotpService.class),
 				mock(RecoveryCodeService.class), mock(AccountMailService.class),
 				mock(HinataProperties.class), teams, projects, mock(NotificationService.class),

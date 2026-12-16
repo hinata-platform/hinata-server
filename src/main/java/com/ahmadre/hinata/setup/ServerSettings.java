@@ -56,6 +56,15 @@ public class ServerSettings {
 	private Boolean openAccessConfirmed;
 
 	/**
+	 * Set on the answer to a save that switched Google on without Apple: Apple came on with it,
+	 * and the admin area says why. Never stored, never read from a request.
+	 */
+	@Transient
+	@JsonProperty(access = JsonProperty.Access.READ_ONLY)
+	@JsonInclude(JsonInclude.Include.NON_NULL)
+	private Boolean appleEnabledForGoogle;
+
+	/**
 	 * Sent with a save that switches on flagging by the text check (HIN-176): the administrator
 	 * confirmed the sentence about codetermination and the data protection impact assessment.
 	 * Never stored, never sent back.
@@ -256,6 +265,27 @@ public class ServerSettings {
 
 		/** Require an admin to approve verified self-registrations and first SSO sign-ins (HP-23). */
 		private Boolean requireAdminApproval;
+
+		// Social sign-in (HP-24). Null keeps what is stored on a save, and reads as off.
+
+		/** Sign-in with Apple, offered once Connect offers it too. */
+		private Boolean socialAppleEnabled;
+
+		/** Sign-in with Google; never on without Apple (App Review 4.8), the server keeps it so. */
+		private Boolean socialGoogleEnabled;
+
+		/**
+		 * With approval off for the instance: the domains whose people come in through Apple or
+		 * Google without approval; empty lets everybody in. Google counts by its {@code hd} claim
+		 * only, an Apple address never matches.
+		 */
+		@Size(max = 100)
+		private List<@Size(max = 253) String> socialAllowedDomains;
+
+		/** What Connect offers this server right now, for the admin area. Never stored. */
+		@Transient
+		@JsonProperty(access = JsonProperty.Access.READ_ONLY)
+		private List<String> socialConnectProviders;
 	}
 
 	/** Outbound SMTP – used for all transactional e-mails. */

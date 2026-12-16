@@ -48,6 +48,10 @@ import java.util.Set;
 @CompoundIndex(name = "sso_link",
 		def = "{'ssoLink.provider': 1, 'ssoLink.issuer': 1, 'ssoLink.subject': 1}",
 		unique = true, partialFilter = "{'ssoLink.subject': {$exists: true}}")
+// A sign-in with Apple or Google finds its account by the subject Connect derives for this server
+// (HP-24). Unique across accounts, so one subject never holds two; partial, as above.
+@CompoundIndex(name = "social_link", def = "{'socialLinks.provider': 1, 'socialLinks.subject': 1}",
+		unique = true, partialFilter = "{'socialLinks.subject': {$exists: true}}")
 public class User {
 
 	public enum Origin { LOCAL, OIDC, SAML, LDAP }
@@ -83,6 +87,32 @@ public class User {
 	 */
 	@JsonIgnore
 	private SsoLink ssoLink;
+
+	/**
+	 * The Apple and Google identities this account is bound to (HP-24), at most one per provider;
+	 * absent on every account without one. Apart from {@link #ssoLink}: an account can have both,
+	 * and an administrator's SSO unbinding must not touch these. Never serialized, as above.
+	 */
+	@JsonIgnore
+	private List<SsoLink> socialLinks;
+
+	/** Never null: an account stored before HP-24, or never bound, has none. */
+	public List<SsoLink> getSocialLinks() {
+		return socialLinks == null ? List.of() : socialLinks;
+	}
+
+	/** Whether this account is bound to an identity at [provider] ({@code apple}, {@code google}). */
+	public boolean hasSocialLink(String provider) {
+		return getSocialLinks().stream().anyMatch(link -> link.provider().equals(provider));
+	}
+
+	/**
+	 * Whether the account has a password to sign in with. One made by Apple or Google has none until
+	 * its owner sets one through "forgot password"; an SSO account never has one.
+	 */
+	public boolean hasPassword() {
+		return passwordHash != null && !passwordHash.isBlank();
+	}
 
 	/**
 	 * Where this user's picture is served from, or null. The URL carries the
@@ -282,6 +312,18 @@ public class User {
 	 * together would be a way into somebody else's account (HIN-129).
 	 */
 	private Instant emailChangedByAdminAt;
+
+	/**
+	 * When the person last confirmed a new sign-in address themselves, or null. An account without
+	 * a password gets no reset link for a week after that: a stolen session could otherwise move
+	 * the address and turn the session into a password (HP-24).
+	 */
+	private Instant emailChangedAt;
+
+	/** Whether the person changed the sign-in address themselves within the week before [now]. */
+	public boolean emailChangedWithinAWeek(Instant now) {
+		return emailChangedAt != null && emailChangedAt.isAfter(now.minus(java.time.Duration.ofDays(7)));
+	}
 
 	/** Whether an administrator changed the sign-in address within the day before [now]. */
 	public boolean emailChangedByAdminWithinADay(Instant now) {

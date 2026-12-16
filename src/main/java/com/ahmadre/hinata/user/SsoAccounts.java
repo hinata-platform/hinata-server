@@ -169,13 +169,14 @@ public class SsoAccounts {
 	 * </ul>
 	 *
 	 * Never a local account while it can sign in with its password, never an account of another
-	 * kind, never one bound to another person at the same provider.
+	 * kind, never one bound to another person at the same provider, and never one bound to Apple or
+	 * Google (HP-24, SPEC 6.7 point 6): its owner signs in there, and its address proves nothing.
 	 */
 	private boolean addressMayDecide(User account, SsoIdentity identity, User.Origin origin) {
 		boolean sameKind = account.getOrigin() == origin
 				|| (account.getOrigin() == User.Origin.LOCAL && !authPolicy.localAuthEnabled());
 		SsoLink link = account.getSsoLink();
-		return sameKind && (link == null || link.replacedBy(identity));
+		return sameKind && account.getSocialLinks().isEmpty() && (link == null || link.replacedBy(identity));
 	}
 
 	/**

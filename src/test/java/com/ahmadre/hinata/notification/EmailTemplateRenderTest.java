@@ -26,7 +26,7 @@ class EmailTemplateRenderTest {
 	 * and the masthead injection are under test instead of re-implemented.
 	 */
 	private final MailService mail =
-			new MailService(null, null, null, EmailFixtures.settings(), EmailFixtures.brandLogo());
+			new MailService(null, null, null, EmailFixtures.settings(), EmailFixtures.brandLogo(), null);
 
 	static List<String> templates() {
 		return EmailFixtures.TEMPLATES;
