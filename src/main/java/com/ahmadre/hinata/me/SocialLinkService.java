@@ -91,10 +91,10 @@ public class SocialLinkService {
 	public Status linkNatively(User user, String provider, NativeToken token, Confirmation confirmation) {
 		mayLink(user);
 		verification.requireOffered(provider);
-		confirmations.requireOffered(user, confirmation, AccountConfirmation.Step.LINK);
+		String method = confirmations.requireOffered(user, confirmation, AccountConfirmation.Step.LINK);
 		SocialProfile profile = verification.checked(provider, token.idToken(), token.authorizationCode(),
 				token.nonce(), token.name());
-		return bind(user, profile, confirmation);
+		return bind(user, profile, confirmation, method);
 	}
 
 	/**
@@ -104,11 +104,11 @@ public class SocialLinkService {
 	 */
 	public Status completeLink(User user, String code, String verifier, Confirmation confirmation) {
 		mayLink(user);
-		confirmations.requireOffered(user, confirmation, AccountConfirmation.Step.LINK);
+		String method = confirmations.requireOffered(user, confirmation, AccountConfirmation.Step.LINK);
 		SocialProfile profile = linkCodes.redeem(code, verifier)
 				.orElseThrow(() -> ApiException.refusal(HttpStatus.BAD_REQUEST, "error.social.linkCodeInvalid"));
 		verification.requireOffered(profile.provider());
-		return bind(user, profile, confirmation);
+		return bind(user, profile, confirmation, method);
 	}
 
 	/**
@@ -223,7 +223,7 @@ public class SocialLinkService {
 		return status(reloaded(user));
 	}
 
-	private Status bind(User user, SocialProfile profile, Confirmation confirmation) {
+	private Status bind(User user, SocialProfile profile, Confirmation confirmation, String method) {
 		String provider = profile.provider();
 		// Decided before the confirmation, so a recovery code is not spent on a link that cannot be.
 		Optional<User> holder = users.findBySocialLink(provider, profile.subject());
@@ -241,7 +241,7 @@ public class SocialLinkService {
 			throw alreadyLinked(provider);
 		}
 		try {
-			confirm(user, confirmation, provider);
+			confirm(user, confirmation, method, provider);
 		} catch (ApiException refused) {
 			// No account holds this subject, and this one does not get it: let go of the grant.
 			appleTokens.discard(profile);
@@ -268,8 +268,8 @@ public class SocialLinkService {
 		}
 	}
 
-	private void confirm(User user, Confirmation confirmation, String provider) {
-		if (!confirmations.verify(user, confirmation)) {
+	private void confirm(User user, Confirmation confirmation, String method, String provider) {
+		if (!confirmations.verify(user, confirmation, method)) {
 			audit.event(AuditAction.SOCIAL_REFUSED).actor(user)
 					.meta("provider", provider)
 					.meta("reason", "confirmationFailed")

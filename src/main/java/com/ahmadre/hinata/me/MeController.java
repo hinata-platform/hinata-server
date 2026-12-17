@@ -207,9 +207,26 @@ public class MeController {
 
 	/**
 	 * The new address, confirmed with the password, or without one with a code from the
-	 * authenticator (HP-69). An older app sends neither and is told which one counts.
+	 * authenticator (HP-69), or without either with a fresh sign-in with Apple or Google (HP-77). An
+	 * older app sends none and is told which one counts.
 	 */
-	public record EmailChangeRequest(@NotBlank @Email String newEmail, String password, String totpCode) {
+	public record EmailChangeRequest(@NotBlank @Email String newEmail, String password, String totpCode,
+			@Valid SocialConfirmation social) {
+	}
+
+	/**
+	 * A fresh sign-in with Apple or Google: [provider], [idToken], Apple's [authorizationCode] and
+	 * the [nonce] from {@code /api/v1/auth/social/{provider}/nonce} as for the native link, or the
+	 * [code] a browser sign-in started with {@code link=1} came back with and the [verifier] of its
+	 * challenge.
+	 */
+	public record SocialConfirmation(@Size(max = 16) String provider, @Size(max = 8192) String idToken,
+			@Size(max = 2048) String authorizationCode, @Size(max = 128) String nonce, @Size(max = 256) String code,
+			@Size(max = 256) String verifier) {
+
+		AccountConfirmation.SocialProof proof() {
+			return new AccountConfirmation.SocialProof(provider, idToken, authorizationCode, nonce, code, verifier);
+		}
 	}
 
 	public record CodeRequest(@NotBlank @Size(min = 6, max = 20) String code) {
@@ -254,10 +271,16 @@ public class MeController {
 	@Operation(summary = "Start a double-opt-in email change",
 			description = "Takes `newEmail` plus `password`, or for an account without one `totpCode` (a code "
 					+ "from the authenticator or a recovery code; only an authenticator set up before this "
-					+ "session began counts). 400 `error.me.emailManagedByProvider` for an SSO account and "
+					+ "session began counts), or for an account with neither `social`: a fresh sign-in with "
+					+ "Apple or Google it is linked to, as `provider`, `idToken`, `authorizationCode` (Apple) "
+					+ "and `nonce` from the app's own sheet, or as `code` and `verifier` from a browser "
+					+ "sign-in started with `link=1`. 400 `error.me.emailManagedByProvider` for an SSO account and "
 					+ "`error.me.emailUnchanged` for the current address, both before any confirmation; 400 "
-					+ "`error.me.confirmationRequired` with `details.methods` (`password` or `totp`) when it is "
-					+ "missing; 403 `error.me.confirmationFailed` when it is wrong, 429 "
+					+ "`error.me.confirmationRequired` with `details.methods` (`password`, `totp` or `social`, "
+					+ "then with `details.providers`, comma-separated) when it is missing; 400 "
+					+ "`error.social.invalidNonce`, `error.social.failed` or `error.social.linkCodeInvalid` for a "
+					+ "sign-in that proves nothing; 403 `error.me.confirmationFailed` when it is wrong, "
+					+ "`error.me.socialConfirmationFailed` for a sign-in that is not this account's; 429 "
 					+ "`error.auth.tooManyAttempts` after too many (one lock per account, shared with linking); "
 					+ "409 `error.me.confirmationUnavailable` when the account can confirm neither way; 409 "
 					+ "`error.user.emailInUse` only after a valid confirmation.")
@@ -265,7 +288,8 @@ public class MeController {
 	@ResponseStatus(HttpStatus.ACCEPTED)
 	public Map<String, String> requestEmailChange(@RequestBody @Valid EmailChangeRequest request) {
 		me.requestEmailChange(currentUser.require(), request.newEmail(), new AccountConfirmation.Confirmation(
-				request.password(), request.totpCode(), currentUser.currentSessionId()));
+				request.password(), request.totpCode(), currentUser.currentSessionId(),
+				request.social() == null ? null : request.social().proof()));
 		return Map.of("status", "verification_sent");
 	}
 
