@@ -40,7 +40,8 @@ public class AuthService {
 	private final PasswordHashUpgrade hashUpgrade;
 	private final com.ahmadre.hinata.me.ConfirmationAttempts confirmationAttempts;
 
-	public record LoginResult(User user, TokenService.TokenPair tokens) {
+	/** [password]: the sign-in's first step was the account's own password. */
+	public record LoginResult(User user, TokenService.TokenPair tokens, boolean password) {
 	}
 
 	/**
@@ -48,7 +49,7 @@ public class AuthService {
 	 * account has 2FA enabled — a short-lived challenge the client must complete
 	 * with {@link #completeMfa} before a real session is minted.
 	 */
-	public record AuthOutcome(User user, TokenService.TokenPair tokens, String mfaToken) {
+	public record AuthOutcome(User user, TokenService.TokenPair tokens, String mfaToken, boolean password) {
 		public boolean mfaRequired() {
 			return mfaToken != null;
 		}
@@ -112,9 +113,10 @@ public class AuthService {
 		if (user.isTotpEnabled()) {
 			// Credentials are valid but the session is only minted once the 2FA
 			// challenge is completed — LOGIN_SUCCESS is recorded there.
-			return new AuthOutcome(user, null, tokens.issueMfaChallenge(user));
+			return new AuthOutcome(user, null, tokens.issueMfaChallenge(user, localPassword), localPassword);
 		}
-		AuthOutcome outcome = new AuthOutcome(user, issueWithSession(user, ip, userAgent, ownerTold), null);
+		AuthOutcome outcome = new AuthOutcome(user, issueWithSession(user, ip, userAgent, ownerTold), null,
+				localPassword);
 		audit.event(AuditAction.LOGIN_SUCCESS).actor(user).ip(ip).userAgent(userAgent).log();
 		return outcome;
 	}
@@ -173,7 +175,8 @@ public class AuthService {
 			audit.event(AuditAction.MFA_FAILURE).actor(user).ip(ip).userAgent(userAgent).log();
 			throw ApiException.unauthorized("error.auth.invalidTwoFactorCode");
 		}
-		LoginResult result = new LoginResult(user, issueWithSession(user, ip, userAgent));
+		LoginResult result = new LoginResult(user, issueWithSession(user, ip, userAgent),
+				TokenService.followsPassword(jwt));
 		audit.event(AuditAction.LOGIN_SUCCESS).actor(user).ip(ip).userAgent(userAgent)
 				.meta("mfa", "totp").log();
 		return result;

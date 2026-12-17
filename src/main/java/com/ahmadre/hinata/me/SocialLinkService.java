@@ -83,7 +83,7 @@ public class SocialLinkService {
 	public Status status(User user) {
 		List<Link> links = user.getSocialLinks().stream().map(link -> new Link(link.provider(), link.linkedAt()))
 				.toList();
-		List<String> offered = user.isSso() ? List.of() : availability.offered();
+		List<String> offered = user.isDirectoryBound() ? List.of() : availability.offered();
 		return new Status(links, user.hasPassword(), offered);
 	}
 
@@ -186,7 +186,7 @@ public class SocialLinkService {
 
 	/** Why [profile] may not be linked to [user] now, or null. */
 	private String pledgeRefusal(User user, SocialProfile profile) {
-		if (user.isSso()) {
+		if (user.isDirectoryBound()) {
 			return "linkNotAllowed";
 		}
 		if (!verification.isOffered(profile.provider())) {
@@ -261,9 +261,9 @@ public class SocialLinkService {
 		return status(reloaded(user));
 	}
 
-	/** SSO accounts are the directory's: they link nothing. */
+	/** Accounts a directory decides about link nothing. */
 	private static void mayLink(User user) {
-		if (user.isSso()) {
+		if (user.isDirectoryBound()) {
 			throw ApiException.refusal(HttpStatus.FORBIDDEN, "error.social.linkNotAllowed");
 		}
 	}

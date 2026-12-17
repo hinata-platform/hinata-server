@@ -270,7 +270,7 @@ class EmailChangeConfirmationIntegrationTest extends SocialIntegrationSupport {
 	void guessingTheCodeAtSignInLocksOnlyTheSignIn_andOldChallengesEnd() throws Exception {
 		User ada = withPassword("ada");
 		withAuthenticator(ada, Instant.now().minus(Duration.ofDays(1)));
-		String challenge = tokens.issueMfaChallenge(ada);
+		String challenge = tokens.issueMfaChallenge(ada, true);
 		String body = "{\"mfaToken\":\"" + challenge + "\",\"code\":\"000000\"}";
 
 		int refused = guessUntilLocked(() -> mvc.perform(post("/api/v1/auth/2fa")

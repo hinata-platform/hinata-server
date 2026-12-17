@@ -123,8 +123,8 @@ public class AuthController {
 			// The pledge waits for the second step, which carries it again.
 			return new LoginResponse(true, outcome.mfaToken(), null, null, null, null);
 		}
-		return withPledge(toLoginResponse(outcome.user(), outcome.tokens()), outcome.user(), request.linkPledge(),
-				request.linkVerifier());
+		return withPledge(toLoginResponse(outcome.user(), outcome.tokens()), outcome.user(), outcome.password(),
+				request.linkPledge(), request.linkVerifier());
 	}
 
 	@Operation(summary = "Complete a 2FA login challenge with a TOTP / recovery code")
@@ -134,18 +134,24 @@ public class AuthController {
 			HttpServletRequest http) {
 		AuthService.LoginResult result = authService.completeMfa(request.mfaToken(),
 				request.code().trim(), clientIpResolver.resolve(http), http.getHeader("User-Agent"));
-		return withPledge(toLoginResponse(result.user(), result.tokens()), result.user(), request.linkPledge(),
-				request.linkVerifier());
+		return withPledge(toLoginResponse(result.user(), result.tokens()), result.user(), result.password(),
+				request.linkPledge(), request.linkVerifier());
 	}
 
-	/** [response], with what came of [pledge] once the sign-in is complete (HP-71). */
-	private LoginResponse withPledge(LoginResponse response, User user, String pledge, String verifier) {
+	/**
+	 * [response], with what came of [pledge] once the sign-in is complete (HP-71). A pledge is
+	 * taken only after the account's own password: a sign-in through the directory, or a second
+	 * step after Apple or Google, links nothing.
+	 */
+	private LoginResponse withPledge(LoginResponse response, User user, boolean password, String pledge,
+			String verifier) {
 		if (pledge == null || pledge.isBlank()) {
 			return response;
 		}
 		SocialLinkService.PledgeOutcome outcome;
 		try {
-			outcome = socialLinks.redeemPledge(user, pledge, verifier);
+			outcome = password ? socialLinks.redeemPledge(user, pledge, verifier)
+					: new SocialLinkService.PledgeOutcome(null, "linkNotAllowed");
 		} catch (RuntimeException failed) {
 			// The sign-in is complete and its session issued: it stands, and the link is reported
 			// as not made rather than the sign-in as failed.

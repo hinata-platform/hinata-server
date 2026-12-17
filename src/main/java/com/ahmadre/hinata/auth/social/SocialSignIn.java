@@ -30,10 +30,12 @@ public class SocialSignIn {
 	private final AuditService audit;
 	private final AppleTokens appleTokens;
 	private final SocialLinkPledges pledges;
+	private final com.ahmadre.hinata.auth.AuthPolicy authPolicy;
 
 	public SocialSignIn(SocialAccounts accounts, SessionService sessions, TokenService tokens, AuditService audit,
-			AppleTokens appleTokens, SocialLinkPledges pledges) {
+			AppleTokens appleTokens, SocialLinkPledges pledges, com.ahmadre.hinata.auth.AuthPolicy authPolicy) {
 		this.pledges = pledges;
+		this.authPolicy = authPolicy;
 		this.accounts = accounts;
 		this.sessions = sessions;
 		this.tokens = tokens;
@@ -72,7 +74,7 @@ public class SocialSignIn {
 			// The session starts once the second step is done; that records the sign-in as well.
 			audit.event(AuditAction.SOCIAL_SIGN_IN).actor(user).ip(ip).userAgent(userAgent)
 					.meta("provider", profile.provider()).meta("mfa", "required").log();
-			return new Result(user, null, tokens.issueMfaChallenge(user));
+			return new Result(user, null, tokens.issueMfaChallenge(user, false));
 		}
 		RefreshSession session = sessions.start(user, ip, userAgent, false);
 		TokenService.TokenPair pair = tokens.issue(user, session.getId());
@@ -94,10 +96,12 @@ public class SocialSignIn {
 				|| account.hasSocialLink(profile.provider())) {
 			return refused;
 		}
-		if (account.isSso()) {
+		if (account.isDirectoryBound()) {
 			return new SocialLinkOffered(account, null, "error.social.linkNotAllowed");
 		}
-		if (!account.hasPassword()) {
+		// The pledge is taken back only with the account's own password, which needs local
+		// sign-in.
+		if (!account.hasPassword() || !authPolicy.localAuthEnabled()) {
 			return new SocialLinkOffered(account, null, "error.social.confirmationUnavailable");
 		}
 		if (!SsoHandoffService.isChallenge(linkChallenge)) {

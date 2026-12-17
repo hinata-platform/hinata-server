@@ -88,8 +88,9 @@ public class SocialAccounts {
 		if (!isAddress(profile.email())) {
 			throw new SignInRefusedException(SignInRefusal.SSO_NO_EMAIL, null);
 		}
-		// Apple's addresses are confirmed by Apple; Google says so per address.
-		if (SocialAvailability.GOOGLE.equals(profile.provider()) && !profile.emailVerified()) {
+		// Both say per address whether it is confirmed. Apple confirms every Apple Account's
+		// address and its relay addresses, but not always those of managed accounts.
+		if (!profile.emailVerified()) {
 			throw new SignInRefusedException(SignInRefusal.SSO_EMAIL_NOT_VERIFIED, null);
 		}
 		Optional<User> sameAddress = users.findByEmailIgnoreCase(profile.email());

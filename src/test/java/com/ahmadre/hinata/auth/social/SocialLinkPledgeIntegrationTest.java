@@ -64,6 +64,8 @@ class SocialLinkPledgeIntegrationTest extends SocialIntegrationSupport {
 	RecoveryCodeService recoveryCodes;
 	@Autowired
 	SocialLinkPledges pledges;
+	@Autowired
+	com.ahmadre.hinata.auth.TokenService tokens;
 
 	@BeforeEach
 	void appleOffered() {
@@ -342,6 +344,65 @@ class SocialLinkPledgeIntegrationTest extends SocialIntegrationSupport {
 		appleSignIn().andExpect(status().isForbidden())
 				.andExpect(jsonPath("$.details.code").value("ssoAccountNotLinked"))
 				.andExpect(jsonPath("$.details.link").value("linkNotAllowed"))
+				.andExpect(jsonPath("$.details.linkPledge").doesNotExist());
+		assertThat(mongo.getCollection("social_link_pledges").countDocuments()).isZero();
+	}
+
+	@Test
+	void aLocalAccountBoundToTheDirectoryIsOfferedNoPledge() throws Exception {
+		User ada = account("ada");
+		ada.setSsoLink(new SsoLink("ldap", "ldap://directory.example.org", "uid=ada", Instant.now()));
+		mongo.save(ada);
+
+		appleSignIn().andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.details.link").value("linkNotAllowed"))
+				.andExpect(jsonPath("$.details.linkPledge").doesNotExist());
+		assertThat(mongo.getCollection("social_link_pledges").countDocuments()).isZero();
+	}
+
+	@Test
+	void withLocalSignInOffNoPledgeIsOffered() throws Exception {
+		account("ada");
+		ServerSettings stored = settings.get();
+		stored.getApp().setLocalAuthEnabled(false);
+		settings.save(stored);
+
+		appleSignIn().andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.details.link").value("confirmationUnavailable"))
+				.andExpect(jsonPath("$.details.linkPledge").doesNotExist());
+		assertThat(mongo.getCollection("social_link_pledges").countDocuments()).isZero();
+	}
+
+	@Test
+	void aSecondStepThatFollowedNoPasswordLinksNothing() throws Exception {
+		User ada = account("ada");
+		ada.setTotpEnabled(true);
+		ada.setTotpSecret(totp.newSecret());
+		ada.setTotpEnabledAt(Instant.now());
+		List<String> codes = totp.newRecoveryCodes();
+		ada.setRecoveryCodeHashes(new ArrayList<>(recoveryCodes.hashAll(codes)));
+		mongo.save(ada);
+		String pledge = pledge();
+		// The challenge a sign-in with Apple or Google hands out: no password went before it.
+		String mfaToken = tokens.issueMfaChallenge(ada, false);
+
+		mvc.perform(post("/api/v1/auth/2fa").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"mfaToken\":\"" + mfaToken + "\",\"code\":\"" + codes.getFirst() + "\",\"linkPledge\":\""
+						+ pledge + "\",\"linkVerifier\":\"" + VERIFIER + "\"}"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.accessToken").isNotEmpty())
+				.andExpect(jsonPath("$.linkedProvider").doesNotExist())
+				.andExpect(jsonPath("$.linkRefused").value("linkNotAllowed"));
+		assertThat(reloaded(ada).hasSocialLink("apple")).isFalse();
+	}
+
+	@Test
+	void anAppleAddressAppleHasNotConfirmedIsRefusedAndOffersNothing() throws Exception {
+		account("ada");
+		CONNECT.answer("/social/verify", 200, PROFILE.replace("\"emailVerified\":true", "\"emailVerified\":false"));
+
+		appleSignIn().andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.details.code").value("ssoEmailNotVerified"))
 				.andExpect(jsonPath("$.details.linkPledge").doesNotExist());
 		assertThat(mongo.getCollection("social_link_pledges").countDocuments()).isZero();
 	}
