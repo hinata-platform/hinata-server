@@ -42,8 +42,16 @@ services:
   # HINATA_S3_ENDPOINT=http://localhost:8333, HINATA_S3_ACCESS_KEY=hinata,
   # HINATA_S3_SECRET_KEY=hinata-dev-secret-0123456789abcdef, HINATA_S3_ADDRESSING_STYLE=path
   # and HINATA_S3_SSE=AES256.
+  # The two scripts are built into the image instead of mounted: Docker Desktop cannot
+  # bind-mount from a second disk under /Volumes, while a build context is sent by the CLI.
+  # pull_policy: build rebuilds on every `up` (cached), so a changed script is picked up.
   seaweedfs:
-    image: chrislusf/seaweedfs:4.48
+    build:
+      context: ./deploy/seaweedfs
+      dockerfile_inline: |
+        FROM chrislusf/seaweedfs:4.48
+        COPY entrypoint.sh setup.sh /opt/hinata/
+    pull_policy: build
     profiles: [local-storage]
     entrypoint: ["/bin/sh", "/opt/hinata/entrypoint.sh"]
     environment: &seaweedfs-env
@@ -61,18 +69,20 @@ services:
       - "127.0.0.1:8333:8333" # S3 API only
     volumes:
       - seaweedfs-dev-data:/data
-      - ./deploy/seaweedfs:/opt/hinata:ro
 
   seaweedfs-setup:
-    image: amazon/aws-cli:2.31.13
+    build:
+      context: ./deploy/seaweedfs
+      dockerfile_inline: |
+        FROM amazon/aws-cli:2.31.13
+        COPY setup.sh /opt/hinata/
+    pull_policy: build
     profiles: [local-storage]
     entrypoint: ["/bin/sh", "/opt/hinata/setup.sh"]
     depends_on: [seaweedfs]
     environment:
       <<: *seaweedfs-env
       SEAWEEDFS_ENDPOINT: http://seaweedfs:8333
-    volumes:
-      - ./deploy/seaweedfs:/opt/hinata:ro
 
 volumes:
   mongo-dev-data:
