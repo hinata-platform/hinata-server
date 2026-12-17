@@ -35,6 +35,11 @@ public class MailService {
 	 * mail, and a linked band would render as a broken image on exactly those
 	 * installs. Hotlinking would additionally leak every recipient's IP and open
 	 * time to whoever hosts the picture.
+	 *
+	 * <p>Only the prefix: every mail gets a Content-ID of its own (see
+	 * {@link #mastheadCid()}). Mail apps cache inline images by Content-ID, and with
+	 * one fixed ID, a band from one Hinata server showed up in a mail from another
+	 * that reached the same mailbox.
 	 */
 	static final String MASTHEAD_CID = "hinata-masthead";
 
@@ -196,9 +201,21 @@ public class MailService {
 		byte[] band = brandLogo.mailBand(backdrop)
 				.or(() -> MailBandComposer.composeHinata(backdrop))
 				.orElse(null);
-		String html = render(engine, template, model);
+		String cid = mastheadCid();
+		Map<String, Object> withBand = new HashMap<>(model);
+		withBand.put("mastheadSrc", "cid:" + cid);
+		String html = render(engine, template, withBand);
 		return dispatch(to, subject, html,
-				List.of(new InlinePart(MASTHEAD_CID, band, MailBandComposer.CONTENT_TYPE)), replyTo);
+				List.of(new InlinePart(cid, band, MailBandComposer.CONTENT_TYPE)), replyTo);
+	}
+
+	/**
+	 * A Content-ID for one mail's band, unique to it: mail apps keep inline images
+	 * by Content-ID, so a shared one let a band from another server or an older mail
+	 * stand in for this mail's own.
+	 */
+	static String mastheadCid() {
+		return MASTHEAD_CID + "-" + java.util.UUID.randomUUID();
 	}
 
 	/**
