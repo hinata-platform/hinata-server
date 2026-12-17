@@ -7,6 +7,33 @@ adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
+- **Breaking:** `POST /api/v1/me/email-change` asks for the account's
+  password, or, for an account without one, a code from an authenticator set
+  up before the current session (`password` or `totpCode` in the body), as
+  linking Apple or Google does. Without it the server answers 400
+  `error.me.confirmationRequired` and names the method in `details.methods`;
+  a wrong one gets 403 `error.me.confirmationFailed`, too many 429
+  `error.auth.tooManyAttempts`; an account with neither gets 409
+  `error.me.confirmationUnavailable`. `error.me.emailUnchanged` comes before
+  the confirmation, `error.user.emailInUse` only after a valid one. Apps
+  before this change show the error instead of starting the change. Changes
+  requested before the update can still be confirmed from their mail for 24
+  hours
+- Wrong answers are counted per account wherever something the account has is
+  asked again: confirming a link or an address change, the current password
+  when it is changed, the code to turn two-factor off or to renew recovery
+  codes, and the code that completes a sign-in. The code at sign-in has its
+  own counter, so guessing inside a session does not lock the sign-in, and
+  codes count apart from the password, so a right password does not clear
+  wrong codes. Past
+  the sign-in thresholds these answer 429 `error.auth.tooManyAttempts` until
+  the lockout ends; tries during a lockout do not extend it. A sign-in
+  challenge issued before the password changed no longer completes, and a
+  person suspended in between is refused at the code
+- Recovery codes are accepted with or without their dash, and a code is spent
+  in one step, so two requests cannot both use it
+- Administrators change their own address in their account, not in the user
+  administration (400 `error.user.cannotChangeOwnEmailHere`)
 - While administrator approval is on for the instance (`requireAdminApproval`),
   every first sign-in through OpenID Connect, OAuth2, SAML or LDAP waits for an
   administrator too, also when the provider lets its people in or the address

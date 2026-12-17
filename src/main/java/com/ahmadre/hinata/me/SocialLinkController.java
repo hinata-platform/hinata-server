@@ -60,7 +60,7 @@ public class SocialLinkController {
 	public SocialLinkService.Status link(@PathVariable String provider, @RequestBody @Valid NativeLinkRequest body) {
 		return links.linkNatively(currentUser.require(), provider,
 				new SocialLinkService.NativeToken(body.idToken(), body.authorizationCode(), body.nonce(), body.name()),
-				new SocialLinkService.Confirmation(body.password(), body.totpCode(), currentUser.currentSessionId()));
+				new AccountConfirmation.Confirmation(body.password(), body.totpCode(), currentUser.currentSessionId()));
 	}
 
 	@Operation(summary = "Complete a link started in the browser",
@@ -71,7 +71,7 @@ public class SocialLinkController {
 	@PostMapping("/link/complete")
 	public SocialLinkService.Status complete(@RequestBody @Valid CompleteLinkRequest body) {
 		return links.completeLink(currentUser.require(), body.code(), body.verifier(),
-				new SocialLinkService.Confirmation(body.password(), body.totpCode(), currentUser.currentSessionId()));
+				new AccountConfirmation.Confirmation(body.password(), body.totpCode(), currentUser.currentSessionId()));
 	}
 
 	@Operation(summary = "Remove the link to Apple or Google",

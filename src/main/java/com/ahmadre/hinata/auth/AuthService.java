@@ -38,6 +38,7 @@ public class AuthService {
 	private final AuthPolicy authPolicy;
 	private final org.springframework.security.oauth2.jwt.JwtDecoder jwtDecoder;
 	private final PasswordHashUpgrade hashUpgrade;
+	private final com.ahmadre.hinata.me.ConfirmationAttempts confirmationAttempts;
 
 	public record LoginResult(User user, TokenService.TokenPair tokens) {
 	}
@@ -143,8 +144,31 @@ public class AuthService {
 		User user = users.findById(jwt.getSubject())
 				.filter(User::isActive)
 				.orElseThrow(() -> ApiException.unauthorized("error.auth.unknownUser"));
-		boolean ok = totp.verify(user.getTotpSecret(), code)
-				|| recoveryCodes.consume(user, code);
+		// A challenge from before the password changed (a reset ends every session) ends too.
+		if (user.getPasswordChangedAt() != null && jwt.getIssuedAt() != null
+				&& jwt.getIssuedAt().isBefore(user.getPasswordChangedAt().truncatedTo(java.time.temporal.ChronoUnit.SECONDS))) {
+			throw ApiException.unauthorized("error.auth.invalidMfaToken");
+		}
+		// Suspended between the password and the code: refused as a sign-in is.
+		Optional<SignInRefusal> refusal = SignInRefusal.of(user);
+		if (refusal.isPresent()) {
+			audit.event(AuditAction.LOGIN_FAILURE).actor(user)
+					.ip(ip).userAgent(userAgent).meta("reason", refusal.get().reason()).log();
+			throw refusal.get().refuse(user);
+		}
+		// Per account, not only per address: the challenge can be asked for again and again.
+		boolean ok;
+		try {
+			ok = confirmationAttempts.check(com.ahmadre.hinata.me.ConfirmationAttempts.Scope.SIGN_IN, user.getId(),
+					() -> totp.verify(user.getTotpSecret(), code) || recoveryCodes.consume(user, code));
+		}
+		catch (ApiException blocked) {
+			if (blocked.getStatus() == org.springframework.http.HttpStatus.TOO_MANY_REQUESTS) {
+				audit.event(AuditAction.LOGIN_BLOCKED).actor(user).ip(ip).userAgent(userAgent)
+						.meta("step", "twoFactor").log();
+			}
+			throw blocked;
+		}
 		if (!ok) {
 			audit.event(AuditAction.MFA_FAILURE).actor(user).ip(ip).userAgent(userAgent).log();
 			throw ApiException.unauthorized("error.auth.invalidTwoFactorCode");

@@ -127,6 +127,7 @@ public class UserService {
 
 	/** Names, positions and pronouns are checked before they are stored (HIN-176). */
 	private final TextCheck textCheck;
+	private final com.ahmadre.hinata.me.ConfirmationAttempts confirmationAttempts;
 
 	public User get(String id) {
 		return users.findById(id).orElseThrow(() -> ApiException.notFound("user"));
@@ -334,12 +335,17 @@ public class UserService {
 	}
 
 	public void changePassword(User user, String currentPassword, String newPassword) {
-		if (user.getPasswordHash() == null
-				|| !passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
+		// Each try counts towards the account's lock: the session alone must not be able to guess
+		// the password here and then confirm anything else with it.
+		if (!confirmationAttempts.check(com.ahmadre.hinata.me.ConfirmationAttempts.Scope.ACCOUNT, user.getId(),
+				() -> user.getPasswordHash() != null
+						&& passwordEncoder.matches(currentPassword, user.getPasswordHash()))) {
 			throw ApiException.badRequest("error.user.currentPasswordIncorrect");
 		}
 		validatePassword(newPassword);
 		user.setPasswordHash(passwordEncoder.encode(newPassword));
+		// Ends a sign-in that is still waiting for its code, as a reset does.
+		user.setPasswordChangedAt(java.time.Instant.now());
 		users.save(user);
 		audit.event(com.ahmadre.hinata.audit.AuditAction.PASSWORD_CHANGED).actor(user).log();
 		notifications.notifySecurityAlert(user,

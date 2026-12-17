@@ -9,12 +9,12 @@ import com.ahmadre.hinata.auth.social.SocialProfile;
 import com.ahmadre.hinata.auth.social.SocialVerification;
 import com.ahmadre.hinata.common.ApiException;
 import com.ahmadre.hinata.common.UserWords;
+import com.ahmadre.hinata.me.AccountConfirmation.Confirmation;
 import com.ahmadre.hinata.notification.NotificationService;
 import com.ahmadre.hinata.user.SocialAccounts;
 import com.ahmadre.hinata.user.User;
 import com.ahmadre.hinata.user.UserRepository;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -39,42 +39,25 @@ public class SocialLinkService {
 	private final SocialLinkCodes linkCodes;
 	private final SocialAvailability availability;
 	private final AppleTokens appleTokens;
-	private final PasswordEncoder passwordEncoder;
-	private final TotpService totp;
-	private final RecoveryCodeService recoveryCodes;
+	private final AccountConfirmation confirmations;
 	private final AuditService audit;
 	private final NotificationService notifications;
 	private final UserWords words;
-	private final RefreshSessionRepository sessions;
-	private final LinkAttempts attempts;
 
 	public SocialLinkService(UserRepository users, SocialAccounts accounts, SocialVerification verification,
 			SocialLinkCodes linkCodes, SocialAvailability availability, AppleTokens appleTokens,
-			PasswordEncoder passwordEncoder, TotpService totp, RecoveryCodeService recoveryCodes, AuditService audit,
-			NotificationService notifications, UserWords words, RefreshSessionRepository sessions,
-			LinkAttempts attempts) {
+			AccountConfirmation confirmations, AuditService audit, NotificationService notifications,
+			UserWords words) {
 		this.users = users;
 		this.accounts = accounts;
 		this.verification = verification;
 		this.linkCodes = linkCodes;
 		this.availability = availability;
 		this.appleTokens = appleTokens;
-		this.passwordEncoder = passwordEncoder;
-		this.totp = totp;
-		this.recoveryCodes = recoveryCodes;
+		this.confirmations = confirmations;
 		this.audit = audit;
 		this.notifications = notifications;
 		this.words = words;
-		this.sessions = sessions;
-		this.attempts = attempts;
-	}
-
-	/**
-	 * How the owner confirms a link: the account's password; without one, a code from its
-	 * authenticator or a recovery code. [sessionId] is the calling token's session, which tells
-	 * whether the authenticator was set up before this session began.
-	 */
-	public record Confirmation(String password, String totpCode, String sessionId) {
 	}
 
 	/** An ID token from Apple's or Google's own sheet, as for the native sign-in. */
@@ -102,7 +85,7 @@ public class SocialLinkService {
 	public Status linkNatively(User user, String provider, NativeToken token, Confirmation confirmation) {
 		mayLink(user);
 		verification.requireOffered(provider);
-		confirmationOffered(user, confirmation);
+		confirmations.requireOffered(user, confirmation, AccountConfirmation.Step.LINK);
 		SocialProfile profile = verification.checked(provider, token.idToken(), token.authorizationCode(),
 				token.nonce(), token.name());
 		return bind(user, profile, confirmation);
@@ -115,7 +98,7 @@ public class SocialLinkService {
 	 */
 	public Status completeLink(User user, String code, String verifier, Confirmation confirmation) {
 		mayLink(user);
-		confirmationOffered(user, confirmation);
+		confirmations.requireOffered(user, confirmation, AccountConfirmation.Step.LINK);
 		SocialProfile profile = linkCodes.redeem(code, verifier)
 				.orElseThrow(() -> ApiException.refusal(HttpStatus.BAD_REQUEST, "error.social.linkCodeInvalid"));
 		verification.requireOffered(profile.provider());
@@ -191,64 +174,15 @@ public class SocialLinkService {
 		}
 	}
 
-	/**
-	 * Refuses before anything is spent when the request cannot be confirmed: the account has no
-	 * password and no authenticator (409), or the request names neither (400, with what the
-	 * account can confirm with).
-	 */
-	private void confirmationOffered(User user, Confirmation confirmation) {
-		String method = method(user, confirmation);
-		if (method == null) {
-			throw ApiException.refusal(HttpStatus.CONFLICT, "error.social.confirmationUnavailable");
-		}
-		String given = method.equals("password") ? confirmation.password() : confirmation.totpCode();
-		if (isBlank(given)) {
-			throw ApiException.refusal(HttpStatus.BAD_REQUEST, "error.social.confirmationRequired",
-					Map.of("methods", method));
-		}
-		attempts.assertNotBlocked(user.getId());
-	}
-
-	/**
-	 * What confirms a link for this account. The password, when there is one: whoever holds only a
-	 * session must not get around it with an authenticator they set up themselves. Without a
-	 * password, the authenticator, but only one that was already there when this session began.
-	 * Null when the account has neither.
-	 */
-	private String method(User user, Confirmation confirmation) {
-		if (user.hasPassword()) {
-			return "password";
-		}
-		if (!user.isTotpEnabled() || user.getTotpEnabledAt() == null || confirmation.sessionId() == null) {
-			return null;
-		}
-		Instant began = sessions.findById(confirmation.sessionId())
-				.filter(session -> session.getUserId().equals(user.getId()))
-				.map(RefreshSession::getCreatedAt)
-				.orElse(null);
-		return began != null && user.getTotpEnabledAt().isBefore(began) ? "totp" : null;
-	}
-
 	private void confirm(User user, Confirmation confirmation, String provider) {
-		boolean confirmed;
-		if (user.hasPassword()) {
-			confirmed = !isBlank(confirmation.password())
-					&& passwordEncoder.matches(confirmation.password(), user.getPasswordHash());
-		} else {
-			confirmed = !isBlank(confirmation.totpCode()) && (totp.verify(user.getTotpSecret(), confirmation.totpCode())
-					|| recoveryCodes.consume(user, confirmation.totpCode()));
-		}
-		if (!confirmed) {
-			attempts.failed(user.getId());
+		if (!confirmations.verify(user, confirmation)) {
 			audit.event(AuditAction.SOCIAL_REFUSED).actor(user)
 					.meta("provider", provider)
 					.meta("reason", "confirmationFailed")
 					.log();
 			throw ApiException.refusal(HttpStatus.FORBIDDEN, "error.social.confirmationFailed");
 		}
-		attempts.succeeded(user.getId());
 	}
-
 
 	private User reloaded(User user) {
 		return users.findById(user.getId()).orElse(user);
@@ -265,9 +199,5 @@ public class SocialLinkService {
 	/** The name the person knows the provider by: a brand, the same in every language. */
 	private static String providerName(String provider) {
 		return SocialAvailability.APPLE.equals(provider) ? "Apple" : "Google";
-	}
-
-	private static boolean isBlank(String value) {
-		return value == null || value.isBlank();
 	}
 }

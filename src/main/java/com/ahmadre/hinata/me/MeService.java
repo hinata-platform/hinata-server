@@ -22,7 +22,11 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.http.HttpStatus;
 
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
@@ -65,6 +69,9 @@ public class MeService {
 	private final com.ahmadre.hinata.notification.NotificationDays notificationDays;
 	/** The modules holding personal data of their own; see {@link PersonalDataExport}. */
 	private final List<PersonalDataExport> personalData;
+	private final AccountConfirmation confirmations;
+	private final ConfirmationAttempts confirmationAttempts;
+	private final org.springframework.data.mongodb.core.MongoTemplate mongo;
 
 	/** How long the e-mailed data-export download link stays valid. */
 	private static final long EXPORT_TOKEN_TTL_SECONDS = 72 * 3600L;
@@ -110,14 +117,28 @@ public class MeService {
 
 	// --- Email change (double opt-in) ----------------------------------------
 
-	public void requestEmailChange(User user, String newEmail) {
+	/**
+	 * Starts moving the account's address to [newEmail], confirmed with what the account already has
+	 * (HP-69): a session alone must not move the address a password reset goes to. Confirmed before
+	 * anything about [newEmail] is said, so a session cannot probe which addresses are taken.
+	 */
+	public void requestEmailChange(User user, String newEmail, AccountConfirmation.Confirmation confirmation) {
 		if (user.isSso()) {
 			throw ApiException.badRequest("error.me.emailManagedByProvider");
 		}
 		String normalized = newEmail.trim().toLowerCase(Locale.ROOT);
+		// The caller knows its own address: refused before a recovery code could be spent on it.
 		if (normalized.equalsIgnoreCase(user.getEmail())) {
 			throw ApiException.badRequest("error.me.emailUnchanged");
 		}
+		confirmations.requireOffered(user, confirmation, AccountConfirmation.Step.EMAIL_CHANGE);
+		if (!confirmations.verify(user, confirmation)) {
+			audit.event(AuditAction.EMAIL_CHANGE_REFUSED).actor(user)
+					.meta("reason", "confirmationFailed").log();
+			throw ApiException.refusal(HttpStatus.FORBIDDEN, "error.me.confirmationFailed");
+		}
+		// Only now, so a session cannot ask which addresses are taken. A recovery code that
+		// confirmed is spent even when the address turns out to be taken.
 		if (users.existsByEmailIgnoreCase(normalized)) {
 			throw ApiException.conflict("error.user.emailInUse");
 		}
@@ -125,7 +146,9 @@ public class MeService {
 		user.setPendingEmail(normalized);
 		user.setEmailChangeTokenHash(passwordEncoder.encode(secret));
 		user.setEmailChangeExpiresAt(Instant.now().plusSeconds(24L * 3600));
-		users.save(user);
+		write(user, new Update().set("pendingEmail", user.getPendingEmail())
+				.set("emailChangeTokenHash", user.getEmailChangeTokenHash())
+				.set("emailChangeExpiresAt", user.getEmailChangeExpiresAt()));
 
 		String confirmUrl = apiBase() + "/api/v1/me/email-change/confirm?token="
 				+ user.getId() + "." + secret;
@@ -261,31 +284,46 @@ public class MeService {
 
 	public List<String> regenerateRecoveryCodes(User user, String code) {
 		requireEnabled(user);
-		if (!totp.verify(user.getTotpSecret(), code) && !recoveryCodes.consume(user, code)) {
-			throw ApiException.badRequest("error.me.twoFactorInvalidCode");
-		}
+		requireSecondFactor(user, code);
 		List<String> plain = totp.newRecoveryCodes();
 		user.setRecoveryCodeHashes(recoveryCodes.hashAll(plain));
-		users.save(user);
+		write(user, new Update().set("recoveryCodeHashes", user.getRecoveryCodeHashes()));
 		audit.event(AuditAction.RECOVERY_CODES_REGENERATED).actor(user).log();
 		return plain;
 	}
 
-	public void disableTotp(User user, String code) {
-		requireEnabled(user);
-		if (!totp.verify(user.getTotpSecret(), code) && !recoveryCodes.consume(user, code)) {
+	/** A code from the authenticator or a recovery code, each try counted towards the lock. */
+	private void requireSecondFactor(User user, String code) {
+		if (!confirmationAttempts.check(ConfirmationAttempts.Scope.ACCOUNT_CODE, user.getId(),
+				() -> totp.verify(user.getTotpSecret(), code) || recoveryCodes.consume(user, code))) {
 			throw ApiException.badRequest("error.me.twoFactorInvalidCode");
 		}
+	}
+
+	public void disableTotp(User user, String code) {
+		requireEnabled(user);
+		requireSecondFactor(user, code);
 		user.setTotpEnabled(false);
 		user.setTotpSecret(null);
 		user.setTotpPendingSecret(null);
 		user.setTotpEnabledAt(null);
 		user.getRecoveryCodeHashes().clear();
-		users.save(user);
+		write(user, new Update().set("totpEnabled", false).unset("totpSecret").unset("totpPendingSecret")
+				.unset("totpEnabledAt").set("recoveryCodeHashes", user.getRecoveryCodeHashes()));
 		notifications.notifySecurityAlert(user,
 				words.of(user, "notify.security.twoFactorDisabled.title"),
 				words.of(user, "notify.security.twoFactorDisabled.body"));
 		audit.event(AuditAction.TWO_FACTOR_DISABLED).actor(user).log();
+	}
+
+	/**
+	 * Writes only [update] to the account. After a confirmation a full save would put back what a
+	 * parallel request changed meanwhile: a recovery code it spent, or a password it reset.
+	 */
+	private void write(User user, Update update) {
+		user.setUpdatedAt(Instant.now());
+		mongo.updateFirst(Query.query(Criteria.where("_id").is(user.getId())),
+				update.set("updatedAt", user.getUpdatedAt()), User.class);
 	}
 
 	// --- Access overview ------------------------------------------------------

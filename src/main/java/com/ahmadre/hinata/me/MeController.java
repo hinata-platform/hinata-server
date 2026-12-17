@@ -204,7 +204,11 @@ public class MeController {
 		}
 	}
 
-	public record EmailChangeRequest(@NotBlank @Email String newEmail) {
+	/**
+	 * The new address, confirmed with the password, or without one with a code from the
+	 * authenticator (HP-69). An older app sends neither and is told which one counts.
+	 */
+	public record EmailChangeRequest(@NotBlank @Email String newEmail, String password, String totpCode) {
 	}
 
 	public record CodeRequest(@NotBlank @Size(min = 6, max = 20) String code) {
@@ -246,11 +250,21 @@ public class MeController {
 
 	// --- Email & password -----------------------------------------------------
 
-	@Operation(summary = "Start a double-opt-in email change")
+	@Operation(summary = "Start a double-opt-in email change",
+			description = "Takes `newEmail` plus `password`, or for an account without one `totpCode` (a code "
+					+ "from the authenticator or a recovery code; only an authenticator set up before this "
+					+ "session began counts). 400 `error.me.emailManagedByProvider` for an SSO account and "
+					+ "`error.me.emailUnchanged` for the current address, both before any confirmation; 400 "
+					+ "`error.me.confirmationRequired` with `details.methods` (`password` or `totp`) when it is "
+					+ "missing; 403 `error.me.confirmationFailed` when it is wrong, 429 "
+					+ "`error.auth.tooManyAttempts` after too many (one lock per account, shared with linking); "
+					+ "409 `error.me.confirmationUnavailable` when the account can confirm neither way; 409 "
+					+ "`error.user.emailInUse` only after a valid confirmation.")
 	@PostMapping("/email-change")
 	@ResponseStatus(HttpStatus.ACCEPTED)
 	public Map<String, String> requestEmailChange(@RequestBody @Valid EmailChangeRequest request) {
-		me.requestEmailChange(currentUser.require(), request.newEmail());
+		me.requestEmailChange(currentUser.require(), request.newEmail(), new AccountConfirmation.Confirmation(
+				request.password(), request.totpCode(), currentUser.currentSessionId()));
 		return Map.of("status", "verification_sent");
 	}
 
