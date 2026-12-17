@@ -332,7 +332,7 @@ public class MeController {
 		String current = currentUser.currentSessionId();
 		return me.sessions(userId, request)
 				.map(s -> new SessionDto(s.getId(), s.getId().equals(current), s.getKind().name(),
-						s.getOs(), s.getClient(), s.getApp(), s.getLocation(), s.getIpMasked(),
+						SessionService.osOf(s), s.getClient(), s.getApp(), s.getLocation(), s.getIpMasked(),
 						s.getLastActiveAt()));
 	}
 
