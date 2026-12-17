@@ -172,6 +172,11 @@ public class SocialAccounts {
 	}
 
 	private static User admit(User account) {
+		// An account the directory answers for signs in through the directory only, also where
+		// Apple or Google were linked to it before that rule: the directory may have shut it.
+		if (account.isDirectoryBound()) {
+			throw new SignInRefusedException(SignInRefusal.SSO_ACCOUNT_NOT_LINKED, null);
+		}
 		Optional<SignInRefusal> refusal = SignInRefusal.of(account);
 		if (refusal.isPresent()) {
 			throw new SignInRefusedException(refusal.get(), account);

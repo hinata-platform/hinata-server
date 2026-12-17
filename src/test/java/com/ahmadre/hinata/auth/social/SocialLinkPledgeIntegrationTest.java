@@ -433,4 +433,18 @@ class SocialLinkPledgeIntegrationTest extends SocialIntegrationSupport {
 				.andExpect(jsonPath("$.details.linkPledge").doesNotExist());
 		assertThat(mongo.getCollection("social_link_pledges").countDocuments()).isZero();
 	}
+
+	@Test
+	void anAccountBoundToTheDirectoryIsNotEnteredThroughAnEarlierLink() throws Exception {
+		User ada = account("ada");
+		ada.setSsoLink(new SsoLink("ldap", "ldap://directory.example.org", "uid=ada", Instant.now()));
+		mongo.save(ada);
+		mongo.updateFirst(Query.query(Criteria.where("_id").is(ada.getId())), new Update().push("socialLinks",
+				new SsoLink("apple", "https://appleid.apple.com", "pw-ada", Instant.now())), User.class);
+
+		appleSignIn().andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.details.code").value("ssoAccountNotLinked"))
+				.andExpect(jsonPath("$.details.linkPledge").doesNotExist());
+		assertThat(mongo.getCollection("social_link_pledges").countDocuments()).isZero();
+	}
 }
