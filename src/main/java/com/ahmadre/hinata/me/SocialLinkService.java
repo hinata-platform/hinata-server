@@ -126,12 +126,13 @@ public class SocialLinkService {
 
 	/**
 	 * Redeems the pledge behind [code] for [user], who has just signed in with the account's own
-	 * factors, the second step included (HP-71). The pledge is spent whatever comes of it; it links
-	 * only the account it was made for, only while it counts, only while the provider is offered
-	 * and only a subject no other account holds. Never fails the sign-in itself.
+	 * factors, the second step included (HP-71), on the app holding [verifier], the verifier behind
+	 * the challenge the refused sign-in started with. The pledge is spent whatever comes of it; it
+	 * links only the account it was made for, only while it counts, only while the provider is
+	 * offered and only a subject no other account holds.
 	 */
-	public PledgeOutcome redeemPledge(User user, String code) {
-		Optional<SocialLinkPledge> taken = pledges.take(code, user.getId());
+	public PledgeOutcome redeemPledge(User user, String code, String verifier) {
+		Optional<SocialLinkPledge> taken = pledges.take(code, verifier, user.getId());
 		if (taken.isEmpty()) {
 			return PledgeOutcome.refused(null, "expired");
 		}
@@ -149,7 +150,13 @@ public class SocialLinkService {
 			}
 		}
 		if (refusal != null) {
-			appleTokens.discard(profile);
+			if (heldBy(user, profile)) {
+				// The account holds this subject already, linked meanwhile from elsewhere: the grant
+				// stays with it, as it does for a link made again from the account.
+				appleTokens.keep(user.getId(), profile);
+			} else {
+				appleTokens.discard(profile);
+			}
 			audit.event(AuditAction.SOCIAL_REFUSED).actor(user)
 					.meta("provider", provider)
 					.meta("reason", "pledge." + refusal)
@@ -161,6 +168,12 @@ public class SocialLinkService {
 		notifications.notifySecurityAlert(user, words.of(user, "notify.security.socialLinked.title"),
 				words.of(user, "notify.security.socialLinked.body", providerName(provider)));
 		return PledgeOutcome.linked(provider);
+	}
+
+	/** Whether [user] is the account that holds [profile]'s subject. */
+	private boolean heldBy(User user, SocialProfile profile) {
+		return users.findBySocialLink(profile.provider(), profile.subject())
+				.map(holder -> holder.getId().equals(user.getId())).orElse(false);
 	}
 
 	/** Why [profile] may not be linked to [user] now, or null. */

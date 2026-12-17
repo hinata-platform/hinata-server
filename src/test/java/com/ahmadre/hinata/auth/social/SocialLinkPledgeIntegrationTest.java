@@ -28,6 +28,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
+import static com.ahmadre.hinata.auth.sso.SsoHandoffService.challengeOf;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -42,6 +43,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class SocialLinkPledgeIntegrationTest extends SocialIntegrationSupport {
 
 	private static final String PASSWORD = "correct horse battery";
+	/** What the app that starts the Apple sign-in keeps to itself. */
+	private static final String VERIFIER = "the-verifier-only-the-starting-app-holds-0123456789";
 	private static final String PROFILE = """
 			{"provider":"apple","issuer":"https://appleid.apple.com","subject":"pw-ada","email":"ada@example.org",
 			"emailVerified":true,"privateRelay":false,"name":"Ada","hostedDomain":null,
@@ -91,9 +94,13 @@ class SocialLinkPledgeIntegrationTest extends SocialIntegrationSupport {
 	}
 
 	private ResultActions appleSignIn() throws Exception {
+		return appleSignIn(challengeOf(VERIFIER));
+	}
+
+	private ResultActions appleSignIn(String linkChallenge) throws Exception {
 		return mvc.perform(post("/api/v1/auth/social/apple/native").contentType(MediaType.APPLICATION_JSON)
 				.content("{\"idToken\":\"id.token.value\",\"authorizationCode\":\"code-1\",\"nonce\":\"" + nonce()
-						+ "\"}"));
+						+ "\"" + (linkChallenge == null ? "" : ",\"linkChallenge\":\"" + linkChallenge + "\"") + "}"));
 	}
 
 	/** The pledge a refused Apple sign-in hands out. */
@@ -105,9 +112,15 @@ class SocialLinkPledgeIntegrationTest extends SocialIntegrationSupport {
 	}
 
 	private ResultActions login(String identifier, String password, String pledge) throws Exception {
+		return login(identifier, password, pledge, VERIFIER);
+	}
+
+	private ResultActions login(String identifier, String password, String pledge, String verifier)
+			throws Exception {
 		return mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
 				.content("{\"identifier\":\"" + identifier + "\",\"password\":\"" + password + "\""
-						+ (pledge == null ? "" : ",\"linkPledge\":\"" + pledge + "\"") + "}"));
+						+ (pledge == null ? "" : ",\"linkPledge\":\"" + pledge + "\"")
+						+ (verifier == null ? "" : ",\"linkVerifier\":\"" + verifier + "\"") + "}"));
 	}
 
 	private User reloaded(User user) {
@@ -179,7 +192,7 @@ class SocialLinkPledgeIntegrationTest extends SocialIntegrationSupport {
 		String mfaToken = JsonPath.read(body, "$.mfaToken");
 		mvc.perform(post("/api/v1/auth/2fa").contentType(MediaType.APPLICATION_JSON)
 				.content("{\"mfaToken\":\"" + mfaToken + "\",\"code\":\"" + codes.getFirst() + "\",\"linkPledge\":\""
-						+ pledge + "\"}"))
+						+ pledge + "\",\"linkVerifier\":\"" + VERIFIER + "\"}"))
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.accessToken").isNotEmpty())
 				.andExpect(jsonPath("$.linkedProvider").value("apple"));
@@ -202,6 +215,49 @@ class SocialLinkPledgeIntegrationTest extends SocialIntegrationSupport {
 				.andExpect(jsonPath("$.accessToken").isNotEmpty())
 				.andExpect(jsonPath("$.linkRefused").value("expired"));
 		assertThat(reloaded(ada).hasSocialLink("apple")).isFalse();
+	}
+
+	@Test
+	void onlyTheVerifierOfTheAppThatStartedItRedeemsThePledge() throws Exception {
+		User ada = account("ada");
+		String pledge = pledge();
+
+		// A pledge that reached another device, which never started this sign-in, links nothing.
+		login("ada", PASSWORD, pledge, "another-device-has-its-own-verifier-0123456789abc")
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.accessToken").isNotEmpty())
+				.andExpect(jsonPath("$.linkRefused").value("expired"));
+		login("ada", PASSWORD, pledge, null).andExpect(jsonPath("$.linkRefused").value("expired"));
+		assertThat(reloaded(ada).hasSocialLink("apple")).isFalse();
+		assertThat(mongo.getCollection("social_link_pledges").countDocuments()).isOne();
+
+		login("ada", PASSWORD, pledge).andExpect(jsonPath("$.linkedProvider").value("apple"));
+		assertThat(reloaded(ada).hasSocialLink("apple")).isTrue();
+	}
+
+	@Test
+	void anAppThatSendsNoChallengeIsOfferedNoPledge() throws Exception {
+		account("ada");
+
+		appleSignIn(null).andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.details.code").value("ssoAccountNotLinked"))
+				.andExpect(jsonPath("$.details.linkPledge").doesNotExist());
+		assertThat(mongo.getCollection("social_link_pledges").countDocuments()).isZero();
+	}
+
+	@Test
+	void theSameAppleIdLinkedMeanwhileKeepsItsGrant() throws Exception {
+		User ada = account("ada");
+		String pledge = pledge();
+		mongo.updateFirst(Query.query(Criteria.where("_id").is(ada.getId())), new Update().push("socialLinks",
+				new SsoLink("apple", "https://appleid.apple.com", "pw-ada", Instant.now())), User.class);
+
+		login("ada", PASSWORD, pledge).andExpect(status().isOk())
+				.andExpect(jsonPath("$.linkRefused").value("alreadyLinked"));
+
+		assertThat(mongo.getCollection("social_apple_tokens").countDocuments()).isOne();
+		Thread.sleep(300);
+		assertThat(CONNECT.requests("/social/apple/revoke")).isEmpty();
 	}
 
 	@Test

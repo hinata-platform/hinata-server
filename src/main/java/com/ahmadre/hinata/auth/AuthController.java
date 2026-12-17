@@ -33,6 +33,8 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class AuthController {
 
+	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AuthController.class);
+
 	private final AuthService authService;
 	private final UserService userService;
 	private final CurrentUser currentUser;
@@ -44,13 +46,14 @@ public class AuthController {
 
 	/**
 	 * [linkPledge] is the code a refused Apple or Google sign-in handed out (HP-71): it links that
-	 * provider once the sign-in is complete, the second step included.
+	 * provider once the sign-in is complete, the second step included. [linkVerifier] is the
+	 * verifier behind the challenge the app started that sign-in with; without it nothing links.
 	 */
 	public record LoginRequest(@NotBlank String identifier, @NotBlank String password,
-			@Size(max = 128) String linkPledge) {
+			@Size(max = 128) String linkPledge, @Size(max = 128) String linkVerifier) {
 
 		public LoginRequest(String identifier, String password) {
-			this(identifier, password, null);
+			this(identifier, password, null, null);
 		}
 	}
 
@@ -60,12 +63,12 @@ public class AuthController {
 	public record ChangePasswordRequest(@NotBlank String currentPassword, @NotBlank String newPassword) {
 	}
 
-	/** [linkPledge] as in {@link LoginRequest}, carried again into the second step. */
+	/** [linkPledge] and [linkVerifier] as in {@link LoginRequest}, carried again into the second step. */
 	public record TwoFactorRequest(@NotBlank String mfaToken, @NotBlank String code,
-			@Size(max = 128) String linkPledge) {
+			@Size(max = 128) String linkPledge, @Size(max = 128) String linkVerifier) {
 
 		public TwoFactorRequest(String mfaToken, String code) {
-			this(mfaToken, code, null);
+			this(mfaToken, code, null, null);
 		}
 	}
 
@@ -120,7 +123,8 @@ public class AuthController {
 			// The pledge waits for the second step, which carries it again.
 			return new LoginResponse(true, outcome.mfaToken(), null, null, null, null);
 		}
-		return withPledge(toLoginResponse(outcome.user(), outcome.tokens()), outcome.user(), request.linkPledge());
+		return withPledge(toLoginResponse(outcome.user(), outcome.tokens()), outcome.user(), request.linkPledge(),
+				request.linkVerifier());
 	}
 
 	@Operation(summary = "Complete a 2FA login challenge with a TOTP / recovery code")
@@ -130,15 +134,24 @@ public class AuthController {
 			HttpServletRequest http) {
 		AuthService.LoginResult result = authService.completeMfa(request.mfaToken(),
 				request.code().trim(), clientIpResolver.resolve(http), http.getHeader("User-Agent"));
-		return withPledge(toLoginResponse(result.user(), result.tokens()), result.user(), request.linkPledge());
+		return withPledge(toLoginResponse(result.user(), result.tokens()), result.user(), request.linkPledge(),
+				request.linkVerifier());
 	}
 
 	/** [response], with what came of [pledge] once the sign-in is complete (HP-71). */
-	private LoginResponse withPledge(LoginResponse response, User user, String pledge) {
+	private LoginResponse withPledge(LoginResponse response, User user, String pledge, String verifier) {
 		if (pledge == null || pledge.isBlank()) {
 			return response;
 		}
-		SocialLinkService.PledgeOutcome outcome = socialLinks.redeemPledge(user, pledge);
+		SocialLinkService.PledgeOutcome outcome;
+		try {
+			outcome = socialLinks.redeemPledge(user, pledge, verifier);
+		} catch (RuntimeException failed) {
+			// The sign-in is complete and its session issued: it stands, and the link is reported
+			// as not made rather than the sign-in as failed.
+			log.warn("Linking from the sign-in failed: {}", failed.getClass().getSimpleName());
+			outcome = new SocialLinkService.PledgeOutcome(null, "failed");
+		}
 		return new LoginResponse(response.mfaRequired(), response.mfaToken(), response.accessToken(),
 				response.refreshToken(), response.expiresIn(), response.user(),
 				outcome.refusal() == null ? outcome.provider() : null, outcome.refusal());

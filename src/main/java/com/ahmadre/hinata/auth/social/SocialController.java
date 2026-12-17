@@ -217,7 +217,7 @@ public class SocialController {
 		// The first sign-in makes the account in the browser's language, as the locale resolver read it.
 		SocialSignIn.Result result;
 		try {
-			result = signIn.signIn(profile, invitationOf(flow), clientIp.resolve(request),
+			result = signIn.signIn(profile, invitationOf(flow), flow.getChallenge(), clientIp.resolve(request),
 					request.getHeader("User-Agent"));
 		} catch (SocialLinkOffered offer) {
 			// The reason stays the one older apps know; what can be done about it rides along.
@@ -241,10 +241,17 @@ public class SocialController {
 	/**
 	 * What the app got from Apple's or Google's own sheet. [authorizationCode] is Apple's, required
 	 * there: with it Connect gets the token that revokes the sign-in when the account is deleted.
-	 * [name] is the one Apple sends with the first sign-in only, unchecked.
+	 * [name] is the one Apple sends with the first sign-in only, unchecked. [linkChallenge] is the
+	 * S256 challenge of a verifier the app keeps: a link offered for an existing account is bound
+	 * to it, and without it none is offered (HP-71).
 	 */
 	public record NativeRequest(@NotBlank @Size(max = 8192) String idToken, @Size(max = 2048) String authorizationCode,
-			@NotBlank @Size(max = 128) String nonce, @Size(max = 400) String name, @Size(max = 512) String invite) {
+			@NotBlank @Size(max = 128) String nonce, @Size(max = 400) String name, @Size(max = 512) String invite,
+			@Size(max = 64) String linkChallenge) {
+
+		public NativeRequest(String idToken, String authorizationCode, String nonce, String name, String invite) {
+			this(idToken, authorizationCode, nonce, name, invite, null);
+		}
 	}
 
 	@Operation(summary = "Get a nonce for a native sign-in with Apple or Google",
@@ -268,9 +275,9 @@ public class SocialController {
 					+ "`details.reason` when Connect refuses the token; 503 `error.social.unavailable` when Connect "
 					+ "cannot be asked, 429 when it is asked too often; 403 with "
 					+ "`details.code` naming why the account may not come in. Where the address belongs to an account "
-					+ "this sign-in is not linked to, `details.linkPledge` carries a code for `/api/v1/auth/login` that "
-					+ "links the provider once that account has signed in, second step included; where no link can "
-					+ "be offered, `details.link` says why (`linkNotAllowed`, `confirmationUnavailable`). No "
+					+ "this sign-in is not linked to and the request carried `linkChallenge`, `details.linkPledge` "
+					+ "carries a code for `/api/v1/auth/login`, sent there with `linkVerifier`, that links the "
+					+ "provider once that account has signed in, second step included; where no link can be offered, `details.link` says why (`linkNotAllowed`, `confirmationUnavailable`). No "
 					+ "authentication required.")
 	@SecurityRequirements
 	@PostMapping("/{provider}/native")
@@ -282,7 +289,8 @@ public class SocialController {
 				body.nonce(), body.name());
 		SocialSignIn.Result result;
 		try {
-			result = signIn.signIn(profile, invitation, clientIp.resolve(request), request.getHeader("User-Agent"));
+			result = signIn.signIn(profile, invitation, body.linkChallenge(), clientIp.resolve(request),
+					request.getHeader("User-Agent"));
 		} catch (SignInRefusedException refused) {
 			throw refusalOf(refused);
 		}

@@ -1,5 +1,6 @@
 package com.ahmadre.hinata.auth.social;
 
+import com.ahmadre.hinata.auth.sso.SsoHandoffService;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -35,12 +36,18 @@ public class SocialLinkPledges {
 		this.appleTokens = appleTokens;
 	}
 
-	/** A pledge to link [profile] to [accountId]; returns the code, which is stored only as its hash. */
-	public String issue(String accountId, SocialProfile profile) {
+	/**
+	 * A pledge to link [profile] to [accountId], bound to [challenge], the S256 challenge of the app
+	 * that started the sign-in; returns the code, which is stored only as its hash.
+	 */
+	public String issue(String accountId, SocialProfile profile, String challenge) {
+		if (!SsoHandoffService.isChallenge(challenge)) {
+			throw new IllegalArgumentException("A pledge needs the starting app's challenge");
+		}
 		byte[] raw = new byte[32];
 		RANDOM.nextBytes(raw);
 		String code = Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
-		mongo.insert(SocialLinkPledge.builder().hash(hash(code)).accountId(accountId)
+		mongo.insert(SocialLinkPledge.builder().hash(hash(code)).accountId(accountId).challenge(challenge)
 				.provider(profile.provider()).issuer(profile.issuer()).subject(profile.subject())
 				.appleRefreshToken(profile.appleRefreshToken()).appleClientId(profile.appleClientId())
 				.createdAt(Instant.now()).build());
@@ -48,15 +55,18 @@ public class SocialLinkPledges {
 	}
 
 	/**
-	 * Takes back the pledge behind [code]: removed in any case, returned only while it counts and
-	 * only for [accountId]. A pledge that does not come back lets go of Apple's grant.
+	 * Takes back the pledge behind [code] for the app holding [verifier], the verifier behind the
+	 * challenge the pledge is bound to: removed then in any case, returned only while it counts and
+	 * only for [accountId]. A pledge that does not come back lets go of Apple's grant. Asked for
+	 * with another verifier, the pledge stays where it is and nothing comes back.
 	 */
-	public Optional<SocialLinkPledge> take(String code, String accountId) {
-		if (code == null || code.isBlank() || code.length() > MAX_CODE_LENGTH || accountId == null) {
+	public Optional<SocialLinkPledge> take(String code, String verifier, String accountId) {
+		if (code == null || code.isBlank() || code.length() > MAX_CODE_LENGTH || accountId == null
+				|| !SsoHandoffService.isVerifier(verifier)) {
 			return Optional.empty();
 		}
-		SocialLinkPledge found = mongo.findAndRemove(Query.query(Criteria.where("_id").is(hash(code))),
-				SocialLinkPledge.class);
+		SocialLinkPledge found = mongo.findAndRemove(Query.query(Criteria.where("_id").is(hash(code))
+				.and("challenge").is(SsoHandoffService.challengeOf(verifier))), SocialLinkPledge.class);
 		if (found == null) {
 			return Optional.empty();
 		}

@@ -14,7 +14,7 @@ import java.time.Instant;
 /**
  * A pledge to link Apple or Google to an account that already has the address they sent (HP-71):
  * made when such a sign-in is refused, kept until the account's owner signs in with the account's
- * own factors. Only the code's hash is stored. The pledge names the account and the provider's
+ * own factors, on the device that started it. Only the code's hash is stored. The pledge names the account and the provider's
  * subject; Apple's sealed grant rides along, encrypted, so the account can let go of Apple later.
  */
 @Data
@@ -29,6 +29,12 @@ public class SocialLinkPledge {
 	private String hash;
 
 	private String accountId;
+
+	/**
+	 * The S256 challenge of the app that started the refused sign-in. Only the verifier behind it
+	 * takes the pledge back, so a code that reaches another device links nothing.
+	 */
+	private String challenge;
 
 	private String provider;
 	private String issuer;

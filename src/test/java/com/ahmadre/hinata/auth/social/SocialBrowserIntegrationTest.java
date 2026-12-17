@@ -253,7 +253,9 @@ class SocialBrowserIntegrationTest extends SocialIntegrationSupport {
 
 		assertThat(target).startsWith("hinata://auth-callback?error=ssoAccountNotLinked&linkPledge=")
 				.endsWith("&linkProvider=apple" + ISS);
-		assertThat(mongo.getCollection("social_link_pledges").countDocuments()).isOne();
+		// Bound to the app that started the sign-in: only its verifier takes the pledge back.
+		assertThat(mongo.getCollection("social_link_pledges").find().first().getString("challenge"))
+				.isEqualTo(CHALLENGE);
 	}
 
 	@Test
