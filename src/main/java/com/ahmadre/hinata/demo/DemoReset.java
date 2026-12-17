@@ -10,6 +10,7 @@ import org.bson.Document;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -30,13 +31,15 @@ import java.util.Set;
  *
  * <p>A restart deletes nothing. The reset waits while somebody other than the personas was active
  * in the last {@link #ACTIVE_WINDOW} (a reviewer mid-review), and runs regardless once it is
- * {@link #LONGEST_DELAY} late. It only touches a database that carries the demo mark.
+ * {@link #LONGEST_DELAY} late. It only touches a database that carries the demo mark. Every tick
+ * also puts the two review accounts back in shape ({@link DemoReviewSeed#keepUsable()}).
  *
  * <p>Every collection is emptied except those that make the instance what it is: its settings,
- * the Connect enrolment, the keys, the applied migrations, the holiday calendars and the Apple
- * grants still to be revoked. The objects in the storage go too, when the bucket is a demo bucket
- * (its name contains "demo"). Then the workspace is seeded again, and every account that existed
- * is announced as deleted, which revokes the Apple grants of reviewers' own Apple IDs.
+ * the Connect enrolment, the keys (OpenFLE's data keys among them, without which the kept
+ * encrypted values could not be read again), the applied migrations, the holiday calendars and
+ * the Apple grants still to be revoked. The objects in the storage go too, when the bucket is a
+ * demo bucket (its name contains "demo"). Then the workspace is seeded again, and every account
+ * that existed is announced as deleted, which revokes the Apple grants of reviewers' own Apple IDs.
  */
 @Slf4j
 @Component
@@ -63,9 +66,15 @@ class DemoReset {
 			"hinata_key_rotations", "migrations", DemoMarker.COLLECTION, "holiday_calendars", "holidays",
 			"time_off_retention_runs", "time_off_year_runs", "time_retention_runs");
 
+	/** Where OpenFLE keeps its data keys and field register, as it reads them itself. */
+	static final String KEY_COLLECTION = "openfle.key-collection";
+	static final String FIELDS_COLLECTION = "openfle.fields-collection";
+
 	private final HinataProperties properties;
 	private final DemoMarker marker;
 	private final DemoSeeder seeder;
+	private final DemoReviewSeed reviewSeed;
+	private final Environment environment;
 	private final MongoTemplate mongo;
 	private final StorageService storage;
 	private final ApplicationEventPublisher events;
@@ -77,6 +86,13 @@ class DemoReset {
 	/** Asks every five minutes whether a reset is due; the cron decides when. */
 	@Scheduled(cron = "0 */5 * * * *")
 	public void tick() {
+		try {
+			if (marker.present()) {
+				reviewSeed.keepUsable();
+			}
+		} catch (RuntimeException ex) {
+			log.error("[demo] checking the review accounts failed; trying again on the next tick", ex);
+		}
 		try {
 			tick(clock.instant());
 		} catch (RuntimeException ex) {
@@ -150,13 +166,22 @@ class DemoReset {
 		log.info("[demo] review workspace rebuilt; {} accounts removed", accounts.size());
 	}
 
+	/** {@link #KEPT} and the collections OpenFLE keeps its keys and field register in. */
+	Set<String> kept() {
+		Set<String> kept = new java.util.HashSet<>(KEPT);
+		kept.add(environment.getProperty(KEY_COLLECTION, "openfle_keys"));
+		kept.add(environment.getProperty(FIELDS_COLLECTION, "openfle_fields"));
+		return Set.copyOf(kept);
+	}
+
 	/**
-	 * Empties every collection outside {@link #KEPT}. Emptied rather than dropped, so the indexes
+	 * Empties every collection outside {@link #kept()}. Emptied rather than dropped, so the indexes
 	 * Spring Data made at start stay (see {@code DemoSeeder.resetWorkspace}).
 	 */
 	private void empty() {
+		Set<String> kept = kept();
 		for (String name : mongo.getCollectionNames()) {
-			if (name.startsWith("system.") || KEPT.contains(name)) {
+			if (name.startsWith("system.") || kept.contains(name)) {
 				continue;
 			}
 			if ("time_off_types".equals(name)) {

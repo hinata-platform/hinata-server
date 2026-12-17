@@ -20,8 +20,10 @@ adheres to [Semantic Versioning](https://semver.org/).
   `HINATA_DEMO_RESET_CRON` (zone `HINATA_DEMO_RESET_ZONE`) instead of on a
   restart; the rebuild waits while a review account was active in the last
   90 minutes, at most a day, and revokes the Apple grants of every account it
-  removes. Seeded addresses use `HINATA_DEMO_EMAIL_DOMAIN`. No password is
-  logged any more.
+  removes. Seeded addresses use `HINATA_DEMO_EMAIL_DOMAIN`. Every five
+  minutes the two review accounts are put back the way reviewers find them
+  (there, with the configured password, without two-step verification), and
+  the rebuild keeps OpenFLE's key and field collections.
 - `UserJoinedEvent`: published when a first sign-in with Apple, Google or SSO
   creates an account without approval, or completes an invitation with one
   of them.

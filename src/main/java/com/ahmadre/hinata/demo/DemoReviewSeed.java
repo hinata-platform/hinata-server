@@ -107,8 +107,18 @@ class DemoReviewSeed {
 	void refresh() {
 		applySettings();
 		syncPassword("admin", seeder.passwords().admin());
-		syncPassword(REVIEWER, seeder.passwords().reviewer());
-		syncPassword(MODERATOR, seeder.passwords().moderator());
+		keepUsable();
+	}
+
+	/**
+	 * Keeps the two review accounts the way every reviewer finds them: there, with the configured
+	 * password and without two-step verification. Reviewers share them, so one who deletes the
+	 * account, changes its password or turns on two-step verification would lock the others out
+	 * until the next reset; this puts it back. Runs at start and on every reset tick.
+	 */
+	void keepUsable() {
+		keep(REVIEWER, "App Review", Set.of(Role.MEMBER), seeder.passwords().reviewer());
+		keep(MODERATOR, "App Review Moderator", Set.of(Role.MODERATOR, Role.MEMBER), seeder.passwords().moderator());
 	}
 
 	/** The sign-in and moderation settings of a review instance; nothing else is touched. */
@@ -150,16 +160,32 @@ class DemoReviewSeed {
 		return users.save(account);
 	}
 
-	/** Creates [username] when it is gone, else sets [password] when it no longer matches. */
+	/** Creates the review account [username] when it is gone, else puts back what a reviewer changed. */
+	private void keep(String username, String displayName, Set<Role> roles, String password) {
+		User account = users.findByUsernameIgnoreCase(username).orElse(null);
+		if (account == null) {
+			User created = account(username, displayName, roles, password);
+			mongo.updateFirst(Query.query(Criteria.where("key").is("HIN")),
+					new Update().addToSet("memberIds", created.getId()), Project.class);
+			projectJoin.join(created.getId());
+			log.info("[demo] review account {} created again", username);
+			return;
+		}
+		syncPassword(username, password);
+		if (account.isTotpEnabled() || account.getTotpSecret() != null || account.getTotpPendingSecret() != null
+				|| (account.getRecoveryCodeHashes() != null && !account.getRecoveryCodeHashes().isEmpty())) {
+			mongo.updateFirst(Query.query(Criteria.where("_id").is(account.getId())),
+					new Update().set("totpEnabled", false).unset("totpEnabledAt").unset("totpSecret")
+							.unset("totpPendingSecret").set("recoveryCodeHashes", new ArrayList<String>()),
+					User.class);
+			log.info("[demo] two-step verification of {} turned off again", username);
+		}
+	}
+
+	/** Sets [password] on [username] when it no longer matches; nothing when the account is gone. */
 	private void syncPassword(String username, String password) {
 		User account = users.findByUsernameIgnoreCase(username).orElse(null);
 		if (account == null) {
-			if (REVIEWER.equals(username)) {
-				projectJoin.join(account(REVIEWER, "App Review", Set.of(Role.MEMBER), password).getId());
-			} else if (MODERATOR.equals(username)) {
-				projectJoin.join(account(MODERATOR, "App Review Moderator", Set.of(Role.MODERATOR, Role.MEMBER),
-						password).getId());
-			}
 			return;
 		}
 		if (account.getPasswordHash() != null && passwordEncoder.matches(password, account.getPasswordHash())) {

@@ -1,7 +1,10 @@
 package com.ahmadre.hinata.demo;
 
 import com.ahmadre.hinata.common.TestMongo;
+import com.ahmadre.hinata.auth.social.AppleToken;
 import com.ahmadre.hinata.auth.social.SocialProfile;
+import com.ahmadre.hinata.notification.ConnectEnrollment;
+import com.ahmadre.hinata.notification.ConnectEnrollmentRepository;
 import com.ahmadre.hinata.issue.Issue;
 import com.ahmadre.hinata.issue.IssueComment;
 import com.ahmadre.hinata.storage.StorageService;
@@ -65,7 +68,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * together with {@code demo}, as it runs live, against a real MongoDB.
  *
  * <p>The methods build on each other in the order given: seed, a reviewer signing in with Apple,
- * the scheduled reset, and last the mark taken away.
+ * the scheduled reset, the review accounts put back after a reviewer changed them, and last the
+ * mark taken away. OpenFLE's key cache is off, so every encrypted value is read with the data keys
+ * as they are stored, as after a restart.
  */
 @SpringBootTest(properties = {
 		"hinata.mongodb.tls.enabled=false",
@@ -83,7 +88,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 		"hinata.demo.moderation-contact=moderation@example.org",
 		"hinata.demo.imprint-url=https://example.org/imprint",
 		"hinata.storage.bucket=hinata-demo",
-		"hinata.ics.secret=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+		"hinata.ics.secret=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+		"openfle.key-cache-ttl=0s"
 })
 @ActiveProfiles({"prod", "demo"})
 @AutoConfigureMockMvc
@@ -131,6 +137,8 @@ class DemoReviewInstanceIntegrationTest {
 	private DemoReset reset;
 	@Autowired
 	private ApplicationEvents events;
+	@Autowired
+	private ConnectEnrollmentRepository enrollments;
 	@Autowired
 	private MockMvc mvc;
 
@@ -266,6 +274,18 @@ class DemoReviewInstanceIntegrationTest {
 		mongo.getCollection("connect_enrollment").insertOne(new Document("_id", "probe").append("serverId", "probe-server"));
 		mongo.getCollection("social_key").insertOne(new Document("_id", "probe").append("kid", "k1"));
 		mongo.getCollection("hinata_key_rotations").insertOne(new Document("_id", "probe").append("at", 1));
+		// Encrypted values in collections the reset keeps, written as the server writes them.
+		ConnectEnrollment enrollment = new ConnectEnrollment();
+		enrollment.setServerId("demo-server");
+		enrollment.setSecret("probe-connect-secret");
+		enrollments.save(enrollment);
+		AppleToken grant = new AppleToken();
+		grant.setUserId("kept-grant");
+		grant.setClientId("com.ahmadre.hinata");
+		grant.setSealed("v1.probe-sealed-grant");
+		grant.setCreatedAt(Instant.now());
+		String grantId = mongo.save(grant).getId();
+		assertThat(mongo.getCollection("openfle_keys").countDocuments()).isPositive();
 		Map<String, List<Document>> kept = snapshot();
 		OBJECTS.put("attachments/left-by-a-reviewer", new StorageService.StoredObject(new byte[] {1}, "text/plain"));
 		java.util.Set<String> before = java.util.Set.copyOf(OBJECTS.keySet());
@@ -288,6 +308,9 @@ class DemoReviewInstanceIntegrationTest {
 		assertThat(events.stream(UserService.UserDeletedEvent.class))
 				.anySatisfy(event -> assertThat(event.userId()).isEqualTo(reviewer.getId()));
 		assertThat(snapshot()).isEqualTo(kept);
+		assertThat(enrollments.findById(ConnectEnrollment.SINGLETON_ID)).get()
+				.satisfies(stored -> assertThat(stored.getSecret()).isEqualTo("probe-connect-secret"));
+		assertThat(mongo.findById(grantId, AppleToken.class).getSealed()).isEqualTo("v1.probe-sealed-grant");
 		assertThat(OBJECTS).as("the bucket emptied, then the sample files stored again").isNotEmpty()
 				.doesNotContainKeys(before.toArray(String[]::new));
 		assertThat(mongo.getCollection(DemoMarker.COLLECTION).find().first().getDate("resetAt")).isNotNull();
@@ -297,6 +320,36 @@ class DemoReviewInstanceIntegrationTest {
 
 	@Test
 	@Order(8)
+	@DisplayName("a review account a reviewer deleted, gave a new password or put behind 2FA is back on the next tick")
+	void theReviewAccountsStayUsable() throws Exception {
+		User reviewer = user(DemoReviewSeed.REVIEWER);
+		reviewer.setPasswordHash(passwordEncoder.encode("changed-by-a-reviewer"));
+		reviewer.setTotpEnabled(true);
+		reviewer.setTotpEnabledAt(Instant.now());
+		reviewer.setTotpSecret("JBSWY3DPEHPK3PXP");
+		reviewer.setRecoveryCodeHashes(new ArrayList<>(List.of(passwordEncoder.encode("recovery-code"))));
+		users.save(reviewer);
+		users.deleteById(user(DemoReviewSeed.MODERATOR).getId());
+		Instant due = reset.due().orElseThrow();
+
+		reset.tick();
+
+		assertThat(reset.due()).as("the tick did not reset").contains(due);
+		User repaired = user(DemoReviewSeed.REVIEWER);
+		assertThat(repaired.getId()).isEqualTo(reviewer.getId());
+		assertThat(passwordEncoder.matches(REVIEWER_PASSWORD, repaired.getPasswordHash())).isTrue();
+		assertThat(repaired.isTotpEnabled()).isFalse();
+		assertThat(repaired.getTotpSecret()).isNull();
+		assertThat(repaired.getRecoveryCodeHashes()).isEmpty();
+		User moderator = user(DemoReviewSeed.MODERATOR);
+		assertThat(moderator.getRoles()).containsExactlyInAnyOrder(Role.MODERATOR, Role.MEMBER);
+		assertThat(moderator.isEmailVerified()).isTrue();
+		assertThat(hin().getMemberIds()).contains(moderator.getId());
+		reviewAccountsSignIn();
+	}
+
+	@Test
+	@Order(9)
 	@DisplayName("without the demo mark neither the seed nor the reset touch the database")
 	void withoutTheMarkNothingHappens() {
 		mongo.getCollection(DemoMarker.COLLECTION).deleteMany(new Document());
@@ -314,7 +367,7 @@ class DemoReviewInstanceIntegrationTest {
 	/** Every document of the collections a reset keeps, server settings included. */
 	private Map<String, List<Document>> snapshot() {
 		Map<String, List<Document>> all = new LinkedHashMap<>();
-		for (String name : DemoReset.KEPT) {
+		for (String name : reset.kept()) {
 			if (DemoMarker.COLLECTION.equals(name)) {
 				// The mark keeps its first date; the reset adds when it ran.
 				all.put(name, mongo.getCollection(name).find().map(doc -> new Document("_id", doc.get("_id"))
