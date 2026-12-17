@@ -146,6 +146,6 @@ public class ModerationAlerts {
 	private PersonalNotice notice(User person, String key, Object... args) {
 		String push = words.of(person, "moderation.notice.push");
 		return new PersonalNotice(words.of(person, key + ".title", args), words.of(person, key + ".body", args), push,
-				words.of(person, "moderation.notice.pushBody"), null);
+				words.of(person, "moderation.notice.pushBody"));
 	}
 }

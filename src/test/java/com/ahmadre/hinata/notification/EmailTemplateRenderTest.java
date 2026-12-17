@@ -99,6 +99,23 @@ class EmailTemplateRenderTest {
 	}
 
 	/**
+	 * The change mail leads to its issue and says so; a notification sent without a
+	 * caption falls back to the neutral one, never to "Open issue".
+	 */
+	@Test
+	void theButtonSaysWhatItOpens() {
+		assertThat(render("email/issue-changes", "de")).contains("Vorgang öffnen");
+		assertThat(render("email/issue-changes", "en")).contains("Open issue");
+		for (String locale : List.of("de", "en")) {
+			java.util.Map<String, Object> model = EmailFixtures.model("email/notification", locale);
+			model.remove("ctaLabel");
+			String html = mail.render(engine, EmailFixtures.templateOf("email/notification"), model);
+			assertThat(html).as(locale).contains("de".equals(locale) ? "In Hinata öffnen" : "Open in Hinata")
+					.doesNotContain("Vorgang öffnen").doesNotContain("Open issue");
+		}
+	}
+
+	/**
 	 * Both change mails paint the same diff: the state before struck through in
 	 * red, the state after in green. Asserted on the mark-up rather than on the
 	 * words, because the words are the sample's and the mark-up is the promise —

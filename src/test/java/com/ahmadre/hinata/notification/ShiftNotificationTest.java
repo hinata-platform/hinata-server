@@ -130,7 +130,7 @@ class ShiftNotificationTest {
 
 	private static PersonalNotice notice() {
 		return new PersonalNotice("Neue Schicht", "Aufbau bei Sommerfest, 21.10.2026, 14:00 bis 18:00",
-				"Schichten", "Du hast eine neue Schicht.", "Schichten öffnen");
+				"Schichten", "Du hast eine neue Schicht.");
 	}
 
 	@Test
@@ -198,6 +198,19 @@ class ShiftNotificationTest {
 		verify(mail).sendNotification(eq(ann.getEmail()), anyString(), eq("Neue Schicht"),
 				eq("Aufbau bei Sommerfest, 21.10.2026, 14:00 bis 18:00"), any(), eq("Schichten öffnen"), eq("de"),
 				eq("email.eyebrow.SHIFT_ASSIGNED"));
+	}
+
+	/** The button is named after where it leads: one shift is a shift, not the list of them. */
+	@Test
+	void aNoticeAboutOneShiftCaptionsItsButtonForThatShift() {
+		shifts(true, true);
+		when(reach.whoCanSee(eq("p-1"), any())).thenReturn(Set.of(ann.getId()));
+
+		service.notifyEach(Notification.Type.SHIFT_ASSIGNED, "p-1", List.of(ann.getId()),
+				"/shifts/events/e-1?shift=s-1", reader -> notice());
+
+		verify(mail).sendNotification(eq(ann.getEmail()), anyString(), anyString(), anyString(), any(),
+				eq("Schicht öffnen"), eq("de"), eq("email.eyebrow.SHIFT_ASSIGNED"));
 	}
 
 	@Test

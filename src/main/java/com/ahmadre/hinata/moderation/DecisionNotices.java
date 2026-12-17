@@ -115,11 +115,9 @@ class DecisionNotices {
 		boolean signsIn = canSignIn(person);
 		Statement statement = statements.of(c, c.getDecision(), locale, zone, signsIn, clock.instant());
 		PersonalNotice notice = new PersonalNotice(words.in(locale, key + ".title"), words.in(locale, key + ".body"),
-				words.in(locale, "moderation.notice.statementPush"), words.in(locale, "moderation.notice.statementPushBody"),
-				null);
+				words.in(locale, "moderation.notice.statementPush"), words.in(locale, "moderation.notice.statementPushBody"));
 		Map<String, Object> model = model(statement, locale, "email.eyebrow." + type.name());
 		model.put("headline", notice.title());
-		model.put("ctaLabel", words.in(locale, "moderation.notice.open"));
 		notifications.deliverNotice(person, type, noticeLink(c), notice,
 				new NotificationService.NoticeMail(TEMPLATE, model, signsIn ? null : contact.current().contactEmail()));
 	}
@@ -210,8 +208,7 @@ class DecisionNotices {
 	private PersonalNotice outcomeNotice(User person, String key) {
 		Locale locale = words.localeOf(person);
 		return new PersonalNotice(words.in(locale, "moderation.decision.title"), outcomeText(locale, key),
-				words.in(locale, "moderation.notice.statementPush"), words.in(locale, "moderation.notice.statementPushBody"),
-				null);
+				words.in(locale, "moderation.notice.statementPush"), words.in(locale, "moderation.notice.statementPushBody"));
 	}
 
 	/** The outcome, and that the courts are open regardless (DSA Art. 16(5)). */

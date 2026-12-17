@@ -947,7 +947,7 @@ public class NotificationService {
 		// In-app notifications keep the relative route; the e-mail button needs an
 		// absolute deep link that the native app intercepts as a Universal/App Link.
 		mail.sendNotification(user.getEmail(), mail.subjectPrefix() + title, title, body, appLink(link),
-				buttonLabel(words.localeOf(user)), localeOf(user), eyebrowKey(type));
+				buttonLabel(words.localeOf(user), link), localeOf(user), eyebrowKey(type));
 		push.sendToUser(user.getId(), title, body, link);
 	}
 
@@ -974,26 +974,20 @@ public class NotificationService {
 	/** As above, with a push that says less than the bell in its title as well. */
 	private void deliverGated(User user, Notification.Type type, String title, String body,
 			String pushTitle, String pushBody, String link) {
-		deliverGated(user, type, title, body, pushTitle, pushBody, link, null);
-	}
-
-	/** As above, with a caption of its own on the mail button; null keeps the default. */
-	private void deliverGated(User user, Notification.Type type, String title, String body,
-			String pushTitle, String pushBody, String link, String ctaLabel) {
 		if (user == null || !user.isActive()) return;
 		String eventId = eventId(type);
 		Delivery delivery = delivery(user, eventId);
 		notifications.save(delivery.mark(Notification.builder()
 				.userId(user.getId()).type(type).title(title).body(body).link(link)).build());
-		sendOut(user, type, delivery, title, body, pushTitle, pushBody, link, ctaLabel);
+		sendOut(user, type, delivery, title, body, pushTitle, pushBody, link);
 	}
 
 	/** Mail and push of a bell already written, as [delivery] allows them now. */
 	private void sendOut(User user, Notification.Type type, Delivery delivery, String title, String body,
-			String pushTitle, String pushBody, String link, String ctaLabel) {
+			String pushTitle, String pushBody, String link) {
 		if (delivery.email()) {
 			mail.sendNotification(user.getEmail(), mail.subjectPrefix() + title, title, body, appLink(link),
-					ctaLabel != null ? ctaLabel : buttonLabel(words.localeOf(user)), localeOf(user), eyebrowKey(type));
+					buttonLabel(words.localeOf(user), link), localeOf(user), eyebrowKey(type));
 		}
 		if (delivery.push()) {
 			push.sendToUser(user.getId(), pushTitle, pushBody, link, Map.of("type", type.name()));
@@ -1050,7 +1044,7 @@ public class NotificationService {
 				bells.add(delivery.mark(Notification.builder().userId(user.getId()).type(type)
 						.title(notice.title()).body(notice.body()).link(batch.link())).build());
 				outbound.add(() -> sendOut(user, type, delivery, notice.title(), notice.body(), notice.pushTitle(),
-						notice.pushBody(), batch.link(), notice.ctaLabel()));
+						notice.pushBody(), batch.link()));
 			}
 		}
 		if (bells.isEmpty()) return;
@@ -1367,7 +1361,7 @@ public class NotificationService {
 					.sentOut(recent ? null : Boolean.TRUE)).build());
 			if (!recent) {
 				sendOut(user, type, delivery, notice.title(), notice.body(), notice.pushTitle(), notice.pushBody(),
-						link, notice.ctaLabel());
+						link);
 			}
 		}
 	}
@@ -1389,6 +1383,7 @@ public class NotificationService {
 		Map<String, Object> model = new HashMap<>(letter.model());
 		model.putIfAbsent("locale", localeOf(user));
 		model.putIfAbsent("ctaLink", user.isActive() ? appLink(link) : null);
+		model.putIfAbsent("ctaLabel", buttonLabel(words.localeOf(user), link));
 		mail.sendTemplate(user.getEmail(), mail.subjectPrefix() + notice.title(), letter.template(), model,
 				letter.replyTo());
 		if (user.isActive()) {
@@ -1406,7 +1401,7 @@ public class NotificationService {
 
 	/** As {@link #mailAddress}, with [title] and [body] worded by the caller already. */
 	public void mailWorded(String to, Locale locale, String title, String body) {
-		mail.sendNotification(to, mail.subjectPrefix() + title, title, body, null, buttonLabel(locale),
+		mail.sendNotification(to, mail.subjectPrefix() + title, title, body, null, buttonLabel(locale, null),
 				locale.getLanguage(), null);
 	}
 
@@ -1458,7 +1453,8 @@ public class NotificationService {
 		persist(user, Notification.Type.SECURITY_ALERT, title, body, SECURITY_LINK);
 		if (previousEmail != null && !previousEmail.isBlank()) {
 			mail.sendNotification(previousEmail, mail.subjectPrefix() + title, title, body, appLink(SECURITY_LINK),
-					buttonLabel(words.localeOf(user)), localeOf(user), eyebrowKey(Notification.Type.SECURITY_ALERT));
+					buttonLabel(words.localeOf(user), SECURITY_LINK), localeOf(user),
+					eyebrowKey(Notification.Type.SECURITY_ALERT));
 		}
 	}
 
@@ -1727,7 +1723,7 @@ public class NotificationService {
 			// the change digest either: the summary at the window's start lists it.
 			if (delivery.email() && !routing.emailSink().takeOver(user)) {
 				mail.sendNotification(user.getEmail(), mail.subjectPrefix() + t, t, b, appLink(userLink),
-						buttonLabel(locale), localeOf(user), eyebrowKey(type),
+						buttonLabel(locale, userLink), localeOf(user), eyebrowKey(type),
 						routing.changeLines().apply(locale));
 			}
 			if (delivery.push()) {
@@ -1830,12 +1826,12 @@ public class NotificationService {
 	}
 
 	/**
-	 * Localized label for the e-mail call-to-action button. Names the thing being
-	 * opened rather than the product doing the opening — the recipient is going to
-	 * their own tracker.
+	 * Localized caption for the mail's button, named after what [link] opens (see
+	 * {@link MailButtons}): "Open issue" only where the button leads to an issue, the
+	 * neutral "Open in Hinata" where a route has no caption of its own.
 	 */
-	private String buttonLabel(Locale locale) {
-		return words.in(locale, "notify.cta.openIssue");
+	private String buttonLabel(Locale locale, String link) {
+		return words.in(locale, MailButtons.labelKey(link));
 	}
 
 	/**

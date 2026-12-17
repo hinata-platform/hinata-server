@@ -246,8 +246,8 @@ final class EmailFixtures {
 						? "Status: Open → In Arbeit · Priorität: NORMAL → MAJOR"
 						: "Status: Open → In Progress · Priority: NORMAL → MAJOR");
 				m.put("lines", changeLines(de));
-				// No ctaLabel: the change mail lets the layout fall back to
-				// email.cta.open, exactly as it does in production.
+				// No ctaLabel: the change mail always leads to its issue, and the
+				// template captions the button notify.cta.openIssue itself.
 				m.put("ctaLink", BASE + "/issues/HIN-142");
 			}
 			case "email/weekly-summary" -> weekly(m, de);

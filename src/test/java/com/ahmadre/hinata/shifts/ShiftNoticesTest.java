@@ -41,7 +41,6 @@ class ShiftNoticesTest {
 				"Sommerfest", START, END, "Europe/Berlin");
 		assertThat(de.title()).isEqualTo("Du hast eine neue Schicht");
 		assertThat(de.body()).startsWith("Du wurdest für Aufbau bei Sommerfest eingeteilt, 21.10.2026, 14:00 bis 18:00.");
-		assertThat(de.ctaLabel()).isEqualTo("Schichten öffnen");
 
 		PersonalNotice en = notices.of(reader("en", "Europe/Paris"), ShiftNotices.Kind.REMINDER, null,
 				"Trade fair stand", START, END, "Europe/Berlin");

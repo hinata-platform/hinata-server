@@ -24,7 +24,7 @@
   <th:block th:replace="~{email/_layout :: changes(${lines})}"/>
 
   <th:block th:if="${ctaLink != null}"
-            th:replace="~{email/_layout :: cta(${ctaLink}, #{email.cta.open})}"/>
+            th:replace="~{email/_layout :: cta(${ctaLink}, #{notify.cta.openIssue})}"/>
   <th:block th:if="${ctaLink != null}" th:replace="~{email/_layout :: fallback(${ctaLink})}"/>
 
   <th:block th:replace="~{email/_layout :: fineprint(#{email.issueChanges.unsubscribe})}"/>

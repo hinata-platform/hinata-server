@@ -72,8 +72,7 @@ public class ShiftNotices {
 				words.in(locale, "notify." + kind.key + ".title"),
 				words.in(locale, "notify." + kind.key + ".body", args),
 				words.in(locale, "notify.shift.pushTitle"),
-				words.in(locale, "notify." + kind.pushKey + ".push"),
-				words.in(locale, "notify.cta.openShifts"));
+				words.in(locale, "notify." + kind.pushKey + ".push"));
 	}
 
 	/**
@@ -86,8 +85,7 @@ public class ShiftNotices {
 				words.in(locale, "notify.shiftSeriesChanged.title"),
 				words.in(locale, "notify.shiftSeriesChanged.body", count),
 				words.in(locale, "notify.shift.pushTitle"),
-				words.in(locale, "notify.shiftSeriesChanged.push"),
-				words.in(locale, "notify.cta.openShifts"));
+				words.in(locale, "notify.shiftSeriesChanged.push"));
 	}
 
 	/**
