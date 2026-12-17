@@ -178,7 +178,7 @@ class PasswordResetTwoFactorIntegrationTest extends SocialIntegrationSupport {
 		assertThat(passwordEncoder.matches(OLD, reloaded(ada).getPasswordHash())).isTrue();
 
 		// Guessing with the mailbox locks the reset only: the owner still signs in.
-		String challenge = tokens.issueMfaChallenge(reloaded(ada));
+		String challenge = tokens.issueMfaChallenge(reloaded(ada), true);
 		mvc.perform(post("/api/v1/auth/2fa").contentType(MediaType.APPLICATION_JSON)
 						.content("{\"mfaToken\":\"" + challenge + "\",\"code\":\"" + codes.get(1) + "\"}"))
 				.andExpect(status().isOk());
