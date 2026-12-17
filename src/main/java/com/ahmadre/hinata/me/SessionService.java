@@ -71,23 +71,50 @@ public class SessionService {
 	/** Two sessions are the "same device" when platform, client and form factor match. */
 	private boolean sameDevice(RefreshSession existing, Agent agent) {
 		return existing.getKind() == agent.kind()
-				&& Objects.equals(existing.getOs(), agent.os())
+				&& Objects.equals(osOf(existing), agent.os())
 				&& Objects.equals(existing.getClient(), agent.client());
 	}
 
+	/**
+	 * The session's operating system, or null when the user agent did not tell. Sessions opened
+	 * before stored the placeholder "Unknown" instead of null; both read as not known, so such a
+	 * session is still the same device as a new one from it and no list shows the placeholder.
+	 */
+	static String osOf(RefreshSession session) {
+		String os = session.getOs();
+		return os == null || os.isBlank() || LEGACY_UNKNOWN_OS.equals(os) ? null : os;
+	}
+
+	/** What sessions opened before stored for an operating system the user agent did not name. */
+	private static final String LEGACY_UNKNOWN_OS = "Unknown";
+
+	/** The client the native apps are stored as, see {@link #parse}. */
+	static final String APP_CLIENT = "hinata app";
+
+	/** The client a browser the user agent did not name is stored as. */
+	static final String BROWSER_CLIENT = "Browser";
+
 	/** Security alert for a sign-in from a device not previously seen for this user. */
 	private void notifyNewSignIn(User user, RefreshSession session) {
-		String device = describe(session);
+		String device = describe(user, session);
 		notifications.notifySecurityAlert(user,
 				words.of(user, "notify.security.newSignIn.title"),
 				words.of(user, "notify.security.newSignIn.body", device),
 				NotificationService.SESSIONS_LINK);
 	}
 
-	/** Human-readable "Client · OS" for an alert, tolerant of missing metadata. */
-	private String describe(RefreshSession session) {
-		String client = session.getClient() != null ? session.getClient() : "Unknown app";
-		return session.getOs() != null ? client + " · " + session.getOs() : client;
+	/**
+	 * "Client · OS" for an alert in the reader's language, e.g. "Hinata-App · iOS" or
+	 * "Firefox · Linux". The OS is left out when the user agent did not name one (the native apps
+	 * send Dart's default agent, which names none), never written as a placeholder.
+	 */
+	String describe(User user, RefreshSession session) {
+		String client = session.getClient();
+		String name = client == null || BROWSER_CLIENT.equals(client)
+				? words.of(user, "notify.security.device.browser")
+				: APP_CLIENT.equals(client) ? words.of(user, "notify.security.device.app") : client;
+		String os = osOf(session);
+		return os != null ? name + " · " + os : name;
 	}
 
 	/** Bumps the last-active timestamp on token refresh. Silent if revoked. */
@@ -186,14 +213,22 @@ public class SessionService {
 		return cut > 0 ? ip.substring(0, cut) + ":xx" : ip;
 	}
 
-	private record Agent(RefreshSession.Kind kind, String os, String client, String app) {
+	record Agent(RefreshSession.Kind kind, String os, String client, String app) {
 	}
 
+	/** "iOS" as a word: as a bare substring it is inside words that have nothing to do with it. */
+	private static final java.util.regex.Pattern IOS = java.util.regex.Pattern.compile("\\bios\\b");
+
+	/** ChromeOS's "CrOS", which as a bare substring is inside "Microsoft". */
+	private static final java.util.regex.Pattern CHROME_OS = java.util.regex.Pattern.compile("\\bcros\\b");
+
 	/**
-	 * Minimal User-Agent classification — enough to label a session row. Native
-	 * hinata clients send their own UA (e.g. "hinata/2.4 (iOS 18.2)").
+	 * Minimal User-Agent classification — enough to label a session row. A browser names its
+	 * platform; the native apps send Dart's default agent ("Dart/3.10 (dart:io)"), which names
+	 * none, or an agent of their own (e.g. "hinata/11.3 (iPhone; iOS 27.3)"), which does. An OS
+	 * that cannot be told stays null rather than a placeholder.
 	 */
-	private static Agent parse(String ua) {
+	static Agent parse(String ua) {
 		String s = ua == null ? "" : ua;
 		String lower = s.toLowerCase();
 
@@ -208,19 +243,21 @@ public class SessionService {
 			kind = RefreshSession.Kind.phone;
 		}
 
-		String os = "Unknown";
+		String os = null;
 		if (lower.contains("ipad")) os = "iPadOS";
-		else if (lower.contains("iphone") || lower.contains("ios")) os = "iOS";
+		else if (lower.contains("iphone") || IOS.matcher(lower).find()) os = "iOS";
 		else if (lower.contains("android")) os = "Android";
 		else if (lower.contains("mac os") || lower.contains("macintosh") || lower.contains("macos")) os = "macOS";
 		else if (lower.contains("windows")) os = "Windows";
+		else if (CHROME_OS.matcher(lower).find()) os = "ChromeOS";
 		else if (lower.contains("linux")) os = "Linux";
 
-		String client = "Browser";
-		if (native_) client = "hinata app";
+		String client = BROWSER_CLIENT;
+		if (native_) client = APP_CLIENT;
 		else if (lower.contains("edg")) client = "Edge";
-		else if (lower.contains("chrome")) client = "Chrome";
-		else if (lower.contains("firefox")) client = "Firefox";
+		// CriOS and FxiOS are Chrome and Firefox on iOS, which say Safari as well.
+		else if (lower.contains("chrome") || lower.contains("crios")) client = "Chrome";
+		else if (lower.contains("firefox") || lower.contains("fxios")) client = "Firefox";
 		else if (lower.contains("safari")) client = "Safari";
 
 		return new Agent(kind, os, client, app);

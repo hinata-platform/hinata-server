@@ -384,8 +384,8 @@ public class IssueDigestService {
 		model.put("lines", lines);
 		// The recipient's access was just re-checked, so the CTA is theirs to
 		// follow; it is relayed through Hinata Connect like every other mail link so
-		// the native app intercepts it as a Universal/App Link. The button's label
-		// is left to the layout's `email.cta.open`, like every other templated mail.
+		// the native app intercepts it as a Universal/App Link. It leads to the
+		// issue, so the template captions it `notify.cta.openIssue`.
 		model.put("ctaLink", gateway.relayLink("/issues/" + issue.getReadableId(), null));
 		return model;
 	}
