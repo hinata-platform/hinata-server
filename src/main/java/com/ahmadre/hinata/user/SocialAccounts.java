@@ -92,8 +92,14 @@ public class SocialAccounts {
 		if (SocialAvailability.GOOGLE.equals(profile.provider()) && !profile.emailVerified()) {
 			throw new SignInRefusedException(SignInRefusal.SSO_EMAIL_NOT_VERIFIED, null);
 		}
-		if (users.existsByEmailIgnoreCase(profile.email())) {
-			throw new SignInRefusedException(SignInRefusal.SSO_ACCOUNT_NOT_LINKED, null);
+		Optional<User> sameAddress = users.findByEmailIgnoreCase(profile.email());
+		if (sameAddress.isPresent()) {
+			// Never linked by the address alone (HP-71): the account is named so its owner can be
+			// offered the link after signing in with its own factors, unless it is bound to another
+			// subject at this provider already, which no sign-in can change.
+			User account = sameAddress.get();
+			throw new SignInRefusedException(SignInRefusal.SSO_ACCOUNT_NOT_LINKED,
+					account.hasSocialLink(profile.provider()) ? null : account);
 		}
 		return create(profile, mayRetry);
 	}

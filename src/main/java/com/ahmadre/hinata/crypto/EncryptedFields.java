@@ -2,6 +2,7 @@ package com.ahmadre.hinata.crypto;
 
 import com.ahmadre.hinata.auth.social.AppleToken;
 import com.ahmadre.hinata.auth.social.SocialLinkCode;
+import com.ahmadre.hinata.auth.social.SocialLinkPledge;
 import com.ahmadre.hinata.auth.social.SocialKey;
 import com.ahmadre.hinata.mailingest.IngestConnection;
 import com.ahmadre.hinata.notification.ConnectEnrollment;
@@ -48,7 +49,9 @@ public final class EncryptedFields {
 			new Field(SocialLinkCode.class, "email", "social_link_codes", "email", "socialLinkCode.email"),
 			new Field(SocialLinkCode.class, "name", "social_link_codes", "name", "socialLinkCode.name"),
 			new Field(SocialLinkCode.class, "appleRefreshToken", "social_link_codes", "appleRefreshToken",
-					"socialLinkCode.appleRefreshToken"));
+					"socialLinkCode.appleRefreshToken"),
+			new Field(SocialLinkPledge.class, "appleRefreshToken", "social_link_pledges", "appleRefreshToken",
+					"socialLinkPledge.appleRefreshToken"));
 
 	private EncryptedFields() {
 	}

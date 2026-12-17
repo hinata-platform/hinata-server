@@ -219,6 +219,12 @@ public class SocialController {
 		try {
 			result = signIn.signIn(profile, invitationOf(flow), clientIp.resolve(request),
 					request.getHeader("User-Agent"));
+		} catch (SocialLinkOffered offer) {
+			// The reason stays the one older apps know; what can be done about it rides along.
+			back(response, flow, null, offer.refusal().reason(), offer.pledge() != null
+					? "&linkPledge=" + encode(offer.pledge()) + "&linkProvider=" + encode(flow.getProvider())
+					: "&linkBlocked=" + encode(offer.blockerReason()) + "&linkProvider=" + encode(flow.getProvider()));
+			return;
 		} catch (SignInRefusedException refused) {
 			failed(response, flow, refused.refusal().reason());
 			return;
@@ -261,7 +267,11 @@ public class SocialController {
 					+ "issue, or issued for another provider, used or expired; 400 `error.social.failed` with "
 					+ "`details.reason` when Connect refuses the token; 503 `error.social.unavailable` when Connect "
 					+ "cannot be asked, 429 when it is asked too often; 403 with "
-					+ "`details.code` naming why the account may not come in. No authentication required.")
+					+ "`details.code` naming why the account may not come in. Where the address belongs to an account "
+					+ "this sign-in is not linked to, `details.linkPledge` carries a code for `/api/v1/auth/login` that "
+					+ "links the provider once that account has signed in, second step included; where no link can "
+					+ "be offered, `details.link` says why (`linkNotAllowed`, `confirmationUnavailable`). No "
+					+ "authentication required.")
 	@SecurityRequirements
 	@PostMapping("/{provider}/native")
 	public AuthController.LoginResponse signInNatively(@PathVariable String provider,
@@ -287,6 +297,15 @@ public class SocialController {
 	/** A refused sign-in with its reason for the app, as the browser path sends it. */
 	private static ApiException refusalOf(SignInRefusedException refused) {
 		SignInRefusal refusal = refused.refusal();
+		if (refused instanceof SocialLinkOffered offer) {
+			// The address is the account's: its owner may link after signing in with its own
+			// factors, carrying the pledge, or is told why that cannot link anything (HP-71).
+			return offer.pledge() != null
+					? new ApiException(HttpStatus.FORBIDDEN, refusal.messageKey(),
+							Map.of("code", refusal.reason(), "linkPledge", offer.pledge()))
+					: new ApiException(HttpStatus.FORBIDDEN, offer.blocker(),
+							Map.of("code", refusal.reason(), "link", offer.blockerReason()));
+		}
 		if (refusal == SignInRefusal.ACCOUNT_SUSPENDED && refused.account() != null) {
 			return refusal.refuse(refused.account());
 		}
@@ -316,7 +335,12 @@ public class SocialController {
 	}
 
 	private void failed(HttpServletResponse response, SocialFlow flow, String error) throws IOException {
-		back(response, flow, null, error);
+		back(response, flow, null, error, "");
+	}
+
+	private void back(HttpServletResponse response, SocialFlow flow, String pathAndQuery, String error)
+			throws IOException {
+		back(response, flow, pathAndQuery, error, "");
 	}
 
 	/**
@@ -324,15 +348,15 @@ public class SocialController {
 	 * after a success or [error] otherwise, and always {@code iss}, this server's origin. Without a
 	 * flow to ask, the native app's deep link.
 	 */
-	private void back(HttpServletResponse response, SocialFlow flow, String pathAndQuery, String error)
-			throws IOException {
+	private void back(HttpServletResponse response, SocialFlow flow, String pathAndQuery, String error,
+			String errorExtra) throws IOException {
 		String origin = flow == null ? null : flow.getReturnOrigin();
 		boolean link = flow != null && flow.isLink();
 		String target;
 		if (error != null) {
-			String query = "?error=" + encode(error) + (link ? "&link=1" : "");
+			String query = "?error=" + encode(error) + (link ? "&link=1" : "") + errorExtra;
 			target = origin != null
-					? origin + (link ? "/auth-callback" + query : "/login?ssoError=" + encode(error))
+					? origin + (link ? "/auth-callback" + query : "/login?ssoError=" + encode(error) + errorExtra)
 					: properties.getApp().getCallbackScheme() + "://auth-callback" + query;
 		} else {
 			target = origin != null ? origin + "/" + pathAndQuery

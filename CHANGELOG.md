@@ -6,6 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- Linking Apple or Google from the sign-in: a sign-in with Apple or Google
+  whose address belongs to an account it is not linked to now answers 403
+  `ssoAccountNotLinked` with `details.linkPledge`, a single-use code that
+  counts for ten minutes. `POST /api/v1/auth/login` and `POST
+  /api/v1/auth/2fa` take it as `linkPledge`; once the sign-in is complete,
+  second step included, the provider is linked to that account only, and the
+  answer says `linkedProvider`, or `linkRefused` (`expired`, `notOffered`,
+  `linkedElsewhere`, `alreadyLinked`, `linkNotAllowed`) when nothing was.
+  The browser path returns `linkPledge` and `linkProvider` with the error.
+  SSO accounts and accounts without a password get no pledge; `details.link`
+  (browser: `linkBlocked`) names why. Nothing is ever linked by the address
+  alone.
+
 ### Changed
 - **Breaking:** `POST /api/v1/me/email-change` asks for the account's
   password, or, for an account without one, a code from an authenticator set

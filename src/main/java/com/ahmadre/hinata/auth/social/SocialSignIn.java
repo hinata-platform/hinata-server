@@ -2,6 +2,7 @@ package com.ahmadre.hinata.auth.social;
 
 import com.ahmadre.hinata.audit.AuditAction;
 import com.ahmadre.hinata.audit.AuditService;
+import com.ahmadre.hinata.auth.SignInRefusal;
 import com.ahmadre.hinata.auth.SignInRefusedException;
 import com.ahmadre.hinata.auth.TokenService;
 import com.ahmadre.hinata.me.RefreshSession;
@@ -27,9 +28,11 @@ public class SocialSignIn {
 	private final TokenService tokens;
 	private final AuditService audit;
 	private final AppleTokens appleTokens;
+	private final SocialLinkPledges pledges;
 
 	public SocialSignIn(SocialAccounts accounts, SessionService sessions, TokenService tokens, AuditService audit,
-			AppleTokens appleTokens) {
+			AppleTokens appleTokens, SocialLinkPledges pledges) {
+		this.pledges = pledges;
 		this.accounts = accounts;
 		this.sessions = sessions;
 		this.tokens = tokens;
@@ -47,16 +50,18 @@ public class SocialSignIn {
 		try {
 			user = accounts.signIn(profile, invitation);
 		} catch (SignInRefusedException refused) {
+			SignInRefusedException told = offered(refused, profile);
 			// An account bound to this subject that may not come in yet, such as one waiting for
 			// approval, keeps Apple's grant too, so deleting it lets go of Apple.
 			if (refused.account() != null && refused.account().hasSocialLink(profile.provider())) {
 				appleTokens.keep(refused.account().getId(), profile);
-			} else {
-				// No account holds this subject: nothing here would ever let go of the grant.
+			} else if (!(told instanceof SocialLinkOffered offer && offer.pledge() != null)) {
+				// No account holds this subject, and no pledge does: nothing here would ever let
+				// go of the grant.
 				appleTokens.discard(profile);
 			}
-			refused(profile, refused, ip, userAgent);
-			throw refused;
+			refused(profile, told, ip, userAgent);
+			throw told;
 		}
 		appleTokens.keep(user.getId(), profile);
 		if (user.isTotpEnabled()) {
@@ -73,6 +78,26 @@ public class SocialSignIn {
 	}
 
 	/**
+	 * [refused] with the link it offers (HP-71), where the address belongs to an account this
+	 * subject could be linked to: a pledge for an account that signs in with a password, or why
+	 * there is none. Anything else unchanged.
+	 */
+	private SignInRefusedException offered(SignInRefusedException refused, SocialProfile profile) {
+		User account = refused.account();
+		if (refused.refusal() != SignInRefusal.SSO_ACCOUNT_NOT_LINKED || account == null
+				|| account.hasSocialLink(profile.provider())) {
+			return refused;
+		}
+		if (account.isSso()) {
+			return new SocialLinkOffered(account, null, "error.social.linkNotAllowed");
+		}
+		if (!account.hasPassword()) {
+			return new SocialLinkOffered(account, null, "error.social.confirmationUnavailable");
+		}
+		return new SocialLinkOffered(account, pledges.issue(account.getId(), profile), null);
+	}
+
+	/**
 	 * Records a refused sign-in. The account found stands as the actor; where there is none the
 	 * person may be named as, the address Apple or Google sent stands in for it.
 	 */
@@ -80,6 +105,9 @@ public class SocialSignIn {
 		var entry = audit.event(AuditAction.SOCIAL_REFUSED).ip(ip).userAgent(userAgent)
 				.meta("reason", refused.recorded().reason())
 				.meta("provider", profile.provider());
+		if (refused instanceof SocialLinkOffered offer) {
+			entry.meta("link", offer.pledge() != null ? "offered" : offer.blockerReason());
+		}
 		if (refused.account() != null) {
 			entry.actor(refused.account());
 		} else {

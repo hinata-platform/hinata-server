@@ -5,6 +5,8 @@ import com.ahmadre.hinata.audit.AuditService;
 import com.ahmadre.hinata.auth.social.AppleTokens;
 import com.ahmadre.hinata.auth.social.SocialAvailability;
 import com.ahmadre.hinata.auth.social.SocialLinkCodes;
+import com.ahmadre.hinata.auth.social.SocialLinkPledge;
+import com.ahmadre.hinata.auth.social.SocialLinkPledges;
 import com.ahmadre.hinata.auth.social.SocialProfile;
 import com.ahmadre.hinata.auth.social.SocialVerification;
 import com.ahmadre.hinata.common.ApiException;
@@ -43,11 +45,13 @@ public class SocialLinkService {
 	private final AuditService audit;
 	private final NotificationService notifications;
 	private final UserWords words;
+	private final SocialLinkPledges pledges;
 
 	public SocialLinkService(UserRepository users, SocialAccounts accounts, SocialVerification verification,
 			SocialLinkCodes linkCodes, SocialAvailability availability, AppleTokens appleTokens,
 			AccountConfirmation confirmations, AuditService audit, NotificationService notifications,
-			UserWords words) {
+			UserWords words, SocialLinkPledges pledges) {
+		this.pledges = pledges;
 		this.users = users;
 		this.accounts = accounts;
 		this.verification = verification;
@@ -103,6 +107,75 @@ public class SocialLinkService {
 				.orElseThrow(() -> ApiException.refusal(HttpStatus.BAD_REQUEST, "error.social.linkCodeInvalid"));
 		verification.requireOffered(profile.provider());
 		return bind(user, profile, confirmation);
+	}
+
+	/**
+	 * What came of a pledge carried into a sign-in (HP-71): the provider now linked, or, with no
+	 * provider, the reason nothing was, as the apps know it.
+	 */
+	public record PledgeOutcome(String provider, String refusal) {
+
+		static PledgeOutcome linked(String provider) {
+			return new PledgeOutcome(provider, null);
+		}
+
+		static PledgeOutcome refused(String provider, String refusal) {
+			return new PledgeOutcome(provider, refusal);
+		}
+	}
+
+	/**
+	 * Redeems the pledge behind [code] for [user], who has just signed in with the account's own
+	 * factors, the second step included (HP-71). The pledge is spent whatever comes of it; it links
+	 * only the account it was made for, only while it counts, only while the provider is offered
+	 * and only a subject no other account holds. Never fails the sign-in itself.
+	 */
+	public PledgeOutcome redeemPledge(User user, String code) {
+		Optional<SocialLinkPledge> taken = pledges.take(code, user.getId());
+		if (taken.isEmpty()) {
+			return PledgeOutcome.refused(null, "expired");
+		}
+		SocialLinkPledge pledge = taken.get();
+		SocialProfile profile = pledge.profile();
+		String provider = profile.provider();
+		String refusal = pledgeRefusal(reloaded(user), profile);
+		if (refusal == null) {
+			switch (accounts.link(user, profile)) {
+				case ALREADY_LINKED -> refusal = "alreadyLinked";
+				case LINKED_ELSEWHERE -> refusal = "linkedElsewhere";
+				case LINKED -> {
+					// Below.
+				}
+			}
+		}
+		if (refusal != null) {
+			appleTokens.discard(profile);
+			audit.event(AuditAction.SOCIAL_REFUSED).actor(user)
+					.meta("provider", provider)
+					.meta("reason", "pledge." + refusal)
+					.log();
+			return PledgeOutcome.refused(provider, refusal);
+		}
+		appleTokens.keep(user.getId(), profile);
+		audit.event(AuditAction.SOCIAL_LINKED).actor(user).meta("provider", provider).meta("via", "signIn").log();
+		notifications.notifySecurityAlert(user, words.of(user, "notify.security.socialLinked.title"),
+				words.of(user, "notify.security.socialLinked.body", providerName(provider)));
+		return PledgeOutcome.linked(provider);
+	}
+
+	/** Why [profile] may not be linked to [user] now, or null. */
+	private String pledgeRefusal(User user, SocialProfile profile) {
+		if (user.isSso()) {
+			return "linkNotAllowed";
+		}
+		if (!verification.isOffered(profile.provider())) {
+			return "notOffered";
+		}
+		Optional<User> holder = users.findBySocialLink(profile.provider(), profile.subject());
+		if (holder.isPresent()) {
+			return holder.get().getId().equals(user.getId()) ? "alreadyLinked" : "linkedElsewhere";
+		}
+		return user.hasSocialLink(profile.provider()) ? "alreadyLinked" : null;
 	}
 
 	/** Lets go of [provider]; Apple is asked to forget the grant. */
