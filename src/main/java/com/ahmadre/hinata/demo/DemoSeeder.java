@@ -43,10 +43,14 @@ import com.ahmadre.hinata.user.UserRepository;
 import com.ahmadre.hinata.user.UserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import jakarta.annotation.PostConstruct;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.annotation.Profile;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -81,15 +85,19 @@ import java.util.Set;
  * (env {@code HINATA_DEMO_RESET=true}) to wipe the workspace and re-seed the same
  * deterministic dataset on every boot.</p>
  *
- * <p>Never runs in production: the bean is {@code @Profile("!prod")}, so even if
- * {@code HINATA_DEMO_SEED=true} leaks into a prod environment it is simply not
- * created.</p>
+ * <p>Under the {@code prod} profile it runs only together with the {@code demo} profile, the
+ * review instance the app stores send their reviewers to: {@code HINATA_DEMO_SEED=true} leaking
+ * into a prod environment does nothing on its own. With {@code demo} the seeder writes only into an
+ * empty database or one it marked before ({@link DemoMarker}), adds the review accounts and the
+ * moderation content ({@link DemoReviewSeed}), and the workspace is rebuilt on a schedule
+ * ({@link DemoReset}) instead of on every start.</p>
  *
- * <p>Login after seeding: {@code admin} / {@code hinata-demo-2026} (admin).</p>
+ * <p>Login after seeding, locally: {@code admin} / {@code hinata-demo-2026} (admin). Under
+ * {@code prod} the passwords come from the configuration ({@link DemoPasswords}).</p>
  */
 @Slf4j
 @Component
-@Profile("!prod")
+@Profile("!prod | demo")
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "hinata.demo.seed", havingValue = "true")
 public class DemoSeeder {
@@ -121,6 +129,15 @@ public class DemoSeeder {
 	private final ProjectCopyService copies;
 	/** Whether shift planning is on, asked by flag name: the seeder may not call the module. */
 	private final com.ahmadre.hinata.common.FeatureFlags flags;
+	private final Environment environment;
+	private final DemoMarker marker;
+	/** Only under the {@code demo} profile. */
+	private final ObjectProvider<DemoReviewSeed> reviewSeed;
+
+	/** Whether this is a review instance: the {@code demo} profile is active. */
+	private boolean reviewInstance;
+	private boolean prod;
+	private DemoPasswords passwords;
 
 	private final Map<String, Long> counters = new LinkedHashMap<>();
 
@@ -133,25 +150,76 @@ public class DemoSeeder {
 			"billing_rates", "invoices", "invoice_sequences", "notifications",
 			"shift_events", "shifts", "shift_assignments", "shift_user_guards", "shift_series");
 
+	/** Reads the profiles and, under {@code prod}, refuses to start without the configured passwords. */
+	@PostConstruct
+	void readProfiles() {
+		prod = environment.acceptsProfiles(Profiles.of("prod"));
+		reviewInstance = environment.acceptsProfiles(Profiles.of("demo"));
+		passwords = new DemoPasswords(properties.getDemo(), prod);
+		passwords.requireConfigured();
+	}
+
 	@EventListener(ApplicationReadyEvent.class)
 	public void seed() {
 		if (properties.getDemo().isReset()) {
-			log.warn("[demo] reset=true — wiping existing workspace data before re-seeding");
-			resetWorkspace();
+			if (prod) {
+				log.warn("[demo] reset=true is ignored under the prod profile; the scheduled reset applies");
+			} else {
+				log.warn("[demo] reset=true — wiping existing workspace data before re-seeding");
+				resetWorkspace();
+			}
+		}
+		if (reviewInstance && !marker.present() && !databaseEmpty()) {
+			log.error("[demo] the database holds data and carries no demo mark — not seeding into it");
+			return;
 		}
 		if (projects.count() > 0) {
 			log.info("[demo] projects already present — skipping demo seed");
+			if (reviewInstance) {
+				reviewSeed.ifAvailable(DemoReviewSeed::refresh);
+			}
 			return;
 		}
+		seedWorkspace();
+	}
+
+	/** Whether nothing a person made is here yet: no account and no project. */
+	private boolean databaseEmpty() {
+		return users.count() == 0 && projects.count() == 0;
+	}
+
+	/** The domain of the seeded addresses. */
+	String address(String localPart) {
+		String domain = properties.getDemo().getEmailDomain();
+		return localPart + "@" + (domain == null || domain.isBlank() ? "hinata.dev" : domain.strip());
+	}
+
+	/** Whether this is a review instance, see {@link #reviewInstance}. */
+	boolean reviewInstance() {
+		return reviewInstance;
+	}
+
+	DemoPasswords passwords() {
+		return passwords;
+	}
+
+	/**
+	 * Builds the workspace into a database without projects: on the first start, and after the
+	 * scheduled reset emptied it.
+	 */
+	void seedWorkspace() {
 		log.info("[demo] seeding demo workspace …");
+		counters.clear();
+		// First, so a seed that fails half-way leaves a database the next start still knows as ours.
+		marker.seeded(Instant.now());
 
 		// --- people ---------------------------------------------------------
 		User admin = ensureAdmin();
-		User tomas = person("tomas@hinata.dev", "tomas", "Tomáš Horák", "Backend Engineer");
-		User lena = person("lena@hinata.dev", "lena", "Lena Vogt", "Product Design");
-		User amara = person("amara@hinata.dev", "amara", "Amara Okafor", "Frontend Engineer");
-		User mei = person("mei@hinata.dev", "mei", "Mei Lin", "QA Engineer");
-		User jonas = person("jonas@hinata.dev", "jonas", "Jonas Becker", "DevOps Engineer");
+		User tomas = person(address("tomas"), "tomas", "Tomáš Horák", "Backend Engineer");
+		User lena = person(address("lena"), "lena", "Lena Vogt", "Product Design");
+		User amara = person(address("amara"), "amara", "Amara Okafor", "Frontend Engineer");
+		User mei = person(address("mei"), "mei", "Mei Lin", "QA Engineer");
+		User jonas = person(address("jonas"), "jonas", "Jonas Becker", "DevOps Engineer");
 		List<User> everyone = List.of(admin, tomas, lena, amara, mei, jonas);
 
 		// --- projects -------------------------------------------------------
@@ -219,8 +287,13 @@ public class DemoSeeder {
 		// --- security audit log (real, back-dated events) ------------------
 		seedAuditLog(admin, tomas, lena, amara, mei, jonas);
 
-		log.info("[demo] done — {} users, {} projects, {} issues, {} articles. Login: admin / {}",
-				users.count(), projects.count(), issues.count(), articleRepo.count(), DEMO_PASSWORD);
+		// --- review instance: review accounts, sign-in, moderation content ----
+		if (reviewInstance) {
+			reviewSeed.ifAvailable(seed -> seed.seed(hin, admin, List.of(tomas, lena, amara, mei, jonas)));
+		}
+
+		log.info("[demo] done — {} users, {} projects, {} issues, {} articles",
+				users.count(), projects.count(), issues.count(), articleRepo.count());
 	}
 
 	/**
@@ -278,11 +351,11 @@ public class DemoSeeder {
 		User admin;
 		if (s.isSetupCompleted()) {
 			admin = users.findAll().stream().filter(User::isAdmin).findFirst()
-					.orElseGet(() -> userService.createLocal("admin@hinata.dev", "admin",
-							"admin", DEMO_PASSWORD, Set.of(Role.ADMIN, Role.ORG_ADMIN, Role.MODERATOR, Role.MEMBER)));
+					.orElseGet(() -> userService.createLocal(address("admin"), "admin",
+							"admin", passwords.admin(), Set.of(Role.ADMIN, Role.ORG_ADMIN, Role.MODERATOR, Role.MEMBER)));
 		} else {
-			admin = userService.createLocal("admin@hinata.dev", "admin", "admin",
-					DEMO_PASSWORD, Set.of(Role.ADMIN, Role.ORG_ADMIN, Role.MODERATOR, Role.MEMBER));
+			admin = userService.createLocal(address("admin"), "admin", "admin",
+					passwords.admin(), Set.of(Role.ADMIN, Role.ORG_ADMIN, Role.MODERATOR, Role.MEMBER));
 			s.setOrganizationName("Hinata");
 			s.setSetupCompleted(true);
 			settings.save(s);
@@ -293,7 +366,7 @@ public class DemoSeeder {
 	}
 
 	private User person(String email, String username, String displayName, String title) {
-		User u = userService.createLocal(email, username, displayName, DEMO_PASSWORD,
+		User u = userService.createLocal(email, username, displayName, passwords.persona(),
 				Set.of(Role.MEMBER));
 		u.setTitle(title);
 		applyAccountDefaults(u);
@@ -307,13 +380,17 @@ public class DemoSeeder {
 	 * default notification matrix. 2FA is intentionally left off so the demo login
 	 * ({@code admin / } {@value #DEMO_PASSWORD}) stays single-step.
 	 */
-	private void applyAccountDefaults(User u) {
+	void applyAccountDefaults(User u) {
 		Instant joined = u.getCreatedAt() != null ? u.getCreatedAt() : Instant.now();
 		u.setEmailVerified(true);
 		u.setJoinedAt(joined);
 		u.setPasswordChangedAt(joined);
 		if (u.getNotificationPreferences() == null) {
 			u.setNotificationPreferences(NotificationPreferences.defaults());
+		}
+		if (reviewInstance) {
+			// The seeded addresses take no mail on a review instance; the bell and push still work.
+			u.getNotificationPreferences().setEmailEnabled(false);
 		}
 	}
 

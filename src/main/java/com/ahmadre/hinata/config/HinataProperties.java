@@ -284,9 +284,9 @@ public class HinataProperties {
 	}
 
 	/**
-	 * Demo / test data seeding. Never runs under the {@code prod} profile (see
-	 * {@code DemoSeeder}, which is {@code @Profile("!prod")}); intended for local
-	 * dev and integration tests that need a populated, deterministic workspace.
+	 * Demo / test data seeding. Runs for local dev and integration tests that need a populated,
+	 * deterministic workspace, and on a review instance: the {@code prod} profile together with
+	 * the {@code demo} profile (see {@code DemoSeeder}). {@code prod} alone never seeds.
 	 */
 	@Getter
 	@Setter
@@ -299,6 +299,37 @@ public class HinataProperties {
 		 * deterministic dataset. Requires {@link #seed} = true. Ignored in prod.
 		 */
 		private boolean reset = false;
+
+		/**
+		 * Password of the seeded {@code admin}. Required under {@code prod}; without it the local
+		 * demo password is used.
+		 */
+		private String adminPassword;
+		/** Password of the {@code reviewer} account (profile {@code demo}); required under {@code prod}. */
+		private String reviewerPassword;
+		/** Password of the {@code moderator} account (profile {@code demo}); required under {@code prod}. */
+		private String moderatorPassword;
+
+		/** Domain of the seeded accounts' addresses; a review instance uses one that takes no mail. */
+		private String emailDomain = "hinata.dev";
+
+		/** Keys of the projects every account that joins becomes a member of (profile {@code demo}). */
+		private List<String> joinProjects = new ArrayList<>();
+
+		/**
+		 * When the workspace is wiped and seeded again (profile {@code demo}), as a Spring cron
+		 * expression; blank or {@code -} never.
+		 */
+		private String resetCron = "";
+		/** The zone {@link #resetCron} is read in. */
+		private String resetZone = "Europe/Berlin";
+
+		/** Moderation mailbox shown with the house rules (profile {@code demo}); blank keeps what is set. */
+		private String moderationContact;
+		/** Operator named in the imprint (profile {@code demo}); blank keeps what is set. */
+		private String operatorName;
+		/** The operator's imprint (profile {@code demo}); blank keeps what is set. */
+		private String imprintUrl;
 	}
 
 	@Getter
