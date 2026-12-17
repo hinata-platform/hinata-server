@@ -69,7 +69,7 @@ public class AccountApprovalOnUpdate implements ApplicationRunner {
 			if (!closed.isEmpty()) {
 				List<User> admins = users.findByRolesContainingAndActiveIsTrue(Role.ADMIN);
 				notifications.noteInBell(admins, "moderation.entry.notice.title", "moderation.entry.notice.body",
-						"/admin");
+						"/admin?section=moderation");
 				for (User admin : admins) {
 					notifications.mailAddress(admin.getEmail(), words.localeOf(admin), "moderation.entry.notice.title",
 							"moderation.entry.notice.body");

@@ -648,10 +648,8 @@ public class NotificationService {
 				words.timeOffDays(locale, milliDays));
 		deliverGated(person, Notification.Type.TIME_OFF_ENTITLEMENT_CHANGED, title, body,
 				words.of(person, "notify.time.pushTitle"),
-				// A1 pointed this at /time/absences, which no client has ever had a screen
-				// for: the bell entry was a dead end. The requests page is where somebody
-				// reads their own standing and acts on it.
-				words.of(person, "notify.timeOff.push"), "/absences/requests");
+				// The balances, where the changed entitlement is shown.
+				words.of(person, "notify.timeOff.push"), "/time/absences?scope=balances");
 	}
 
 	/**
@@ -796,7 +794,8 @@ public class NotificationService {
 	 * lead guessing which of their team is back. Whoever cancelled it is in neither set — the
 	 * caller removed them.
 	 */
-	public void notifyTimeOffCancelled(User person, Set<String> others, String personName, String link) {
+	public void notifyTimeOffCancelled(User person, Set<String> others, String personName, String link,
+			String othersLink) {
 		if (person != null && person.isActive()) {
 			deliverGated(person, Notification.Type.TIME_OFF_CANCELLED,
 					words.of(person, "notify.timeOffCancelled.title"),
@@ -809,7 +808,7 @@ public class NotificationService {
 				locale -> words.in(locale, "notify.timeOffCancelled.title"),
 				locale -> words.in(locale, "notify.timeOffCancelled.theirs", personName),
 				locale -> words.in(locale, "notify.timeOff.requestPush"),
-				link, LinkScope.NONE, Routing.of(Notification.Type.TIME_OFF_CANCELLED));
+				othersLink, LinkScope.NONE, Routing.of(Notification.Type.TIME_OFF_CANCELLED));
 	}
 
 	/**
@@ -825,7 +824,8 @@ public class NotificationService {
 	 * somebody was ill — a lead who learned the reason would be learning a health fact through a
 	 * side door (R10, R11).
 	 */
-	public void notifyTimeOffShortened(User person, Set<String> others, String personName, String link) {
+	public void notifyTimeOffShortened(User person, Set<String> others, String personName, String link,
+			String othersLink) {
 		if (person != null && person.isActive()) {
 			deliverGated(person, Notification.Type.TIME_OFF_SHORTENED,
 					words.of(person, "notify.timeOffShortened.title"),
@@ -838,7 +838,7 @@ public class NotificationService {
 				locale -> words.in(locale, "notify.timeOffShortened.title"),
 				locale -> words.in(locale, "notify.timeOffShortened.theirs", personName),
 				locale -> words.in(locale, "notify.timeOff.requestPush"),
-				link, LinkScope.NONE, Routing.of(Notification.Type.TIME_OFF_SHORTENED));
+				othersLink, LinkScope.NONE, Routing.of(Notification.Type.TIME_OFF_SHORTENED));
 	}
 
 	/**
@@ -874,7 +874,7 @@ public class NotificationService {
 				locale -> words.in(locale, bodyKey,
 						projectName, percent, hours(locale, recordedMinutes), hours(locale, limitMinutes)),
 				locale -> words.in(locale, "notify.timeBudget.push"),
-				projectLink(projectId), LinkScope.project(projectId), Routing.of(Notification.Type.TIME_BUDGET_ALERT));
+				projectBudgetLink(projectId), LinkScope.project(projectId), Routing.of(Notification.Type.TIME_BUDGET_ALERT));
 	}
 
 	/**
@@ -905,7 +905,7 @@ public class NotificationService {
 				locale -> words.in(locale, "notify.timeBudget.money",
 						projectName, percent, money(locale, usedCents, currency), money(locale, budgetCents, currency)),
 				locale -> words.in(locale, "notify.timeMoney.push"),
-				projectLink(projectId), LinkScope.project(projectId), Routing.of(Notification.Type.TIME_BUDGET_ALERT));
+				projectBudgetLink(projectId), LinkScope.project(projectId), Routing.of(Notification.Type.TIME_BUDGET_ALERT));
 	}
 
 	/**
@@ -1141,7 +1141,7 @@ public class NotificationService {
 			deliver(Set.of(userId), Notification.Type.ISSUE_ASSIGNED,
 					locale -> words.in(locale, "notify.issuesAssigned.title", count),
 					locale -> words.in(locale, "notify.issuesAssigned.body", actorName, count),
-					"/issues");
+					"/issues?assignee=" + userId);
 		});
 	}
 
@@ -1245,11 +1245,30 @@ public class NotificationService {
 	 * channel — in-app, e-mail and push. Title/body are pre-localized by the caller.
 	 */
 	public void notifySecurityAlert(User user, String title, String body) {
-		deliverGated(user, Notification.Type.SECURITY_ALERT, title, body, "/settings");
+		notifySecurityAlert(user, title, body, SECURITY_LINK);
 	}
+
+	/**
+	 * Security alert that opens a page of its own: a new sign-in leads to the
+	 * list of sessions, where the one it is about can be ended.
+	 */
+	public void notifySecurityAlert(User user, String title, String body, String link) {
+		deliverGated(user, Notification.Type.SECURITY_ALERT, title, body, link);
+	}
+
+	/** The sign-in and security page of the app's settings, not their index. */
+	public static final String SECURITY_LINK = "/settings?section=security";
+
+	/** The signed-in devices, where a sign-in that was not one's own is ended. */
+	public static final String SESSIONS_LINK = "/settings?section=sessions";
 
 	private String teamLink(String teamId) {
 		return "/teams/" + teamId;
+	}
+
+	/** The project's time settings, where its hour and money budgets are set and shown. */
+	private static String projectBudgetLink(String projectId) {
+		return "/projects/" + projectId + "/settings?section=timeTracking";
 	}
 
 	private String projectLink(String projectId) {
@@ -1307,7 +1326,7 @@ public class NotificationService {
 						"/organization");
 				case MODERATOR -> new RoleWords("notify.moderatorRole.granted", "notify.moderatorRole.handedOver",
 						"notify.moderatorRole.revoked", "notify.moderatorRole.othersGranted",
-						"notify.moderatorRole.othersRevoked", null);
+						"notify.moderatorRole.othersRevoked", "/moderation");
 				case ADMIN, MEMBER -> throw new IllegalArgumentException("Not a delegated role: " + role);
 			};
 		}
@@ -1436,9 +1455,9 @@ public class NotificationService {
 	public void notifyEmailChangedByAdmin(User user, String previousEmail) {
 		String title = words.of(user, "notify.emailChangedByAdmin.title");
 		String body = words.of(user, "notify.emailChangedByAdmin.body", user.getEmail());
-		persist(user, Notification.Type.SECURITY_ALERT, title, body, "/settings");
+		persist(user, Notification.Type.SECURITY_ALERT, title, body, SECURITY_LINK);
 		if (previousEmail != null && !previousEmail.isBlank()) {
-			mail.sendNotification(previousEmail, mail.subjectPrefix() + title, title, body, appLink("/settings"),
+			mail.sendNotification(previousEmail, mail.subjectPrefix() + title, title, body, appLink(SECURITY_LINK),
 					buttonLabel(words.localeOf(user)), localeOf(user), eyebrowKey(Notification.Type.SECURITY_ALERT));
 		}
 	}

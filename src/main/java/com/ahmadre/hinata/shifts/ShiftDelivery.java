@@ -85,7 +85,7 @@ public class ShiftDelivery {
 			return;
 		}
 		safely("assigned", () -> aboutShift(Notification.Type.SHIFT_ASSIGNED, ShiftNotices.Kind.ASSIGNED,
-				event.shiftId(), List.of(event.userId()), ShiftLinks.event(event.eventId())));
+				event.shiftId(), List.of(event.userId()), ShiftLinks.shift(event.eventId(), event.shiftId())));
 	}
 
 	/**
@@ -153,7 +153,7 @@ public class ShiftDelivery {
 			people.remove(event.actorId());
 			ShiftNotices.Kind kind = event.deleted() ? ShiftNotices.Kind.SHIFT_DELETED : ShiftNotices.Kind.SHIFT_MOVED;
 			notifications.notifyEach(Notification.Type.SHIFT_CHANGED, shift.getProjectId(), people,
-					event.deleted() ? ShiftLinks.MY_SHIFTS : ShiftLinks.event(shiftEvent.getId()),
+					event.deleted() ? ShiftLinks.MY_SHIFTS : ShiftLinks.shift(shiftEvent.getId(), shift.getId()),
 					reader -> notices.of(reader, kind, shift.getTitle(), shiftEvent.getTitle(), shift.getStartsAt(),
 							shift.getEndsAt(), shiftEvent.getTimezone()));
 		});
@@ -183,7 +183,7 @@ public class ShiftDelivery {
 				return;
 			}
 			notifications.notifyEach(Notification.Type.SHIFT_PROMOTED, shift.getProjectId(), List.of(event.userId()),
-					ShiftLinks.event(shiftEvent.getId()),
+					ShiftLinks.shift(shiftEvent.getId(), shift.getId()),
 					reader -> notices.promoted(reader, shift.getTitle(), shiftEvent.getTitle(), shift.getStartsAt(),
 							shift.getEndsAt(), shiftEvent.getTimezone(), event.confirmBy()));
 		});
@@ -194,7 +194,7 @@ public class ShiftDelivery {
 	void onWaitlistSkipped(ShiftDomainEvents.WaitlistSkipped event) {
 		safely("waitlistSkipped", () -> aboutShift(Notification.Type.SHIFT_WAITLIST_SKIPPED,
 				ShiftNotices.Kind.WAITLIST_SKIPPED, event.shiftId(), List.of(event.userId()),
-				ShiftLinks.event(event.eventId())));
+				ShiftLinks.shift(event.eventId(), event.shiftId())));
 	}
 
 	/** HIN-162: the person did not confirm in time; the place went on. */
@@ -232,7 +232,7 @@ public class ShiftDelivery {
 				return;
 			}
 			byProject.computeIfAbsent(shift.getProjectId(), id -> new java.util.ArrayList<>())
-					.add(new NotificationService.NoticeBatch(people, ShiftLinks.event(event.getId()),
+					.add(new NotificationService.NoticeBatch(people, ShiftLinks.shift(event.getId(), shift.getId()),
 							reader -> notices.of(reader, ShiftNotices.Kind.REMINDER, shift.getTitle(), event.getTitle(),
 									shift.getStartsAt(), shift.getEndsAt(), event.getTimezone())));
 		});
@@ -264,7 +264,7 @@ public class ShiftDelivery {
 		Set<String> planners = new LinkedHashSet<>(access.plannerIds(shift.getProjectId()));
 		planners.remove(event.userId());
 		notifications.notifyEach(Notification.Type.SHIFT_HELPER_DECLINED, shift.getProjectId(), planners,
-				ShiftLinks.event(shiftEvent.getId()),
+				ShiftLinks.shift(shiftEvent.getId(), shift.getId()),
 				reader -> notices.of(reader, ShiftNotices.Kind.SHORT, shift.getTitle(), shiftEvent.getTitle(),
 						shift.getStartsAt(), shift.getEndsAt(), shiftEvent.getTimezone(), shift.assigned(),
 						shift.required()));
