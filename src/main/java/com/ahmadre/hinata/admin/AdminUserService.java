@@ -499,7 +499,10 @@ public class AdminUserService {
 				activity.lastActive(), u.getInvitedAt(), u.getInvitedBy(), u.getJoinedAt(), u.isOrgAdmin(),
 				u.getSsoLink() != null, u.isModerator(), u.isSuspended(),
 				u.isSuspended() ? u.getSuspension().until() : null,
-				u.socialProviders(), u.createdWith());
+				u.getSocialLinks().stream()
+						.map(link -> new AdminUserResponse.SocialLinkView(link.provider(), link.linkedAt()))
+						.toList(),
+				u.createdWith(), u.getCreatedAt());
 	}
 
 	private static SessionService.Activity activityOf(Map<String, SessionService.Activity> activity, User u) {

@@ -43,8 +43,14 @@ public record AdminUserResponse(
 		boolean suspended,
 		/** When the suspension ends by itself; null until further notice, or without one. */
 		Instant suspendedUntil,
-		/** The providers the account signs in with besides its own way ({@code apple}, {@code google}). */
-		java.util.List<String> socialProviders,
+		/** The providers the account signs in with besides its own way, and since when. */
+		java.util.List<SocialLinkView> socialLinks,
 		/** The provider whose first sign-in made the account; null for one made any other way. */
-		String createdWith) {
+		String createdWith,
+		/** When the account was written; a social sign-in waiting for approval has not joined yet. */
+		Instant createdAt) {
+
+	/** A link to Apple or Google, without the identity it binds. */
+	public record SocialLinkView(String provider, Instant linkedAt) {
+	}
 }
