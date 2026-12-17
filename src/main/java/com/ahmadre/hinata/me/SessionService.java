@@ -80,7 +80,8 @@ public class SessionService {
 		String device = describe(session);
 		notifications.notifySecurityAlert(user,
 				words.of(user, "notify.security.newSignIn.title"),
-				words.of(user, "notify.security.newSignIn.body", device));
+				words.of(user, "notify.security.newSignIn.body", device),
+				NotificationService.SESSIONS_LINK);
 	}
 
 	/** Human-readable "Client · OS" for an alert, tolerant of missing metadata. */

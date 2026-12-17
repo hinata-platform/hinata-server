@@ -1245,8 +1245,22 @@ public class NotificationService {
 	 * channel — in-app, e-mail and push. Title/body are pre-localized by the caller.
 	 */
 	public void notifySecurityAlert(User user, String title, String body) {
-		deliverGated(user, Notification.Type.SECURITY_ALERT, title, body, "/settings");
+		notifySecurityAlert(user, title, body, SECURITY_LINK);
 	}
+
+	/**
+	 * Security alert that opens a page of its own: a new sign-in leads to the
+	 * list of sessions, where the one it is about can be ended.
+	 */
+	public void notifySecurityAlert(User user, String title, String body, String link) {
+		deliverGated(user, Notification.Type.SECURITY_ALERT, title, body, link);
+	}
+
+	/** The sign-in and security page of the app's settings, not their index. */
+	public static final String SECURITY_LINK = "/settings?section=security";
+
+	/** The signed-in devices, where a sign-in that was not one's own is ended. */
+	public static final String SESSIONS_LINK = "/settings?section=sessions";
 
 	private String teamLink(String teamId) {
 		return "/teams/" + teamId;
@@ -1436,9 +1450,9 @@ public class NotificationService {
 	public void notifyEmailChangedByAdmin(User user, String previousEmail) {
 		String title = words.of(user, "notify.emailChangedByAdmin.title");
 		String body = words.of(user, "notify.emailChangedByAdmin.body", user.getEmail());
-		persist(user, Notification.Type.SECURITY_ALERT, title, body, "/settings");
+		persist(user, Notification.Type.SECURITY_ALERT, title, body, SECURITY_LINK);
 		if (previousEmail != null && !previousEmail.isBlank()) {
-			mail.sendNotification(previousEmail, mail.subjectPrefix() + title, title, body, appLink("/settings"),
+			mail.sendNotification(previousEmail, mail.subjectPrefix() + title, title, body, appLink(SECURITY_LINK),
 					buttonLabel(words.localeOf(user)), localeOf(user), eyebrowKey(Notification.Type.SECURITY_ALERT));
 		}
 	}

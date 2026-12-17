@@ -453,7 +453,10 @@ public class GatewayService {
 	}
 
 	private String directFallback(String path, String token) {
-		return props.webBase() + path + "?token=" + enc(token) + "&server=" + enc(props.getBaseUrl());
+		// A path may carry its own query ("/settings?section=security"): the
+		// token and the server then follow it instead of opening a second one.
+		String join = path != null && path.contains("?") ? "&" : "?";
+		return props.webBase() + path + join + "token=" + enc(token) + "&server=" + enc(props.getBaseUrl());
 	}
 
 	/** Send one push to a device token via the gateway. */
