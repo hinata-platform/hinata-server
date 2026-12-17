@@ -67,6 +67,7 @@ public class MeService {
 	/** The modules holding personal data of their own; see {@link PersonalDataExport}. */
 	private final List<PersonalDataExport> personalData;
 	private final AccountConfirmation confirmations;
+	private final ConfirmationAttempts confirmationAttempts;
 
 	/** How long the e-mailed data-export download link stays valid. */
 	private static final long EXPORT_TOKEN_TTL_SECONDS = 72 * 3600L;
@@ -121,16 +122,19 @@ public class MeService {
 		if (user.isSso()) {
 			throw ApiException.badRequest("error.me.emailManagedByProvider");
 		}
+		String normalized = newEmail.trim().toLowerCase(Locale.ROOT);
+		// The caller knows its own address: refused before a recovery code could be spent on it.
+		if (normalized.equalsIgnoreCase(user.getEmail())) {
+			throw ApiException.badRequest("error.me.emailUnchanged");
+		}
 		confirmations.requireOffered(user, confirmation, AccountConfirmation.Step.EMAIL_CHANGE);
 		if (!confirmations.verify(user, confirmation)) {
 			audit.event(AuditAction.EMAIL_CHANGE_REFUSED).actor(user)
 					.meta("reason", "confirmationFailed").log();
 			throw ApiException.refusal(HttpStatus.FORBIDDEN, "error.me.confirmationFailed");
 		}
-		String normalized = newEmail.trim().toLowerCase(Locale.ROOT);
-		if (normalized.equalsIgnoreCase(user.getEmail())) {
-			throw ApiException.badRequest("error.me.emailUnchanged");
-		}
+		// Only now, so a session cannot ask which addresses are taken. A recovery code that
+		// confirmed is spent even when the address turns out to be taken.
 		if (users.existsByEmailIgnoreCase(normalized)) {
 			throw ApiException.conflict("error.user.emailInUse");
 		}
@@ -274,9 +278,7 @@ public class MeService {
 
 	public List<String> regenerateRecoveryCodes(User user, String code) {
 		requireEnabled(user);
-		if (!totp.verify(user.getTotpSecret(), code) && !recoveryCodes.consume(user, code)) {
-			throw ApiException.badRequest("error.me.twoFactorInvalidCode");
-		}
+		requireSecondFactor(user, code);
 		List<String> plain = totp.newRecoveryCodes();
 		user.setRecoveryCodeHashes(recoveryCodes.hashAll(plain));
 		users.save(user);
@@ -284,11 +286,19 @@ public class MeService {
 		return plain;
 	}
 
-	public void disableTotp(User user, String code) {
-		requireEnabled(user);
+	/** A code from the authenticator or a recovery code, each try counted towards the lock. */
+	private void requireSecondFactor(User user, String code) {
+		confirmationAttempts.begin(user.getId());
 		if (!totp.verify(user.getTotpSecret(), code) && !recoveryCodes.consume(user, code)) {
+			confirmationAttempts.failed(user.getId());
 			throw ApiException.badRequest("error.me.twoFactorInvalidCode");
 		}
+		confirmationAttempts.succeeded(user.getId());
+	}
+
+	public void disableTotp(User user, String code) {
+		requireEnabled(user);
+		requireSecondFactor(user, code);
 		user.setTotpEnabled(false);
 		user.setTotpSecret(null);
 		user.setTotpPendingSecret(null);

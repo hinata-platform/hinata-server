@@ -49,10 +49,10 @@ public class AccountConfirmation {
 	private final TotpService totp;
 	private final RecoveryCodeService recoveryCodes;
 	private final RefreshSessionRepository sessions;
-	private final LinkAttempts attempts;
+	private final ConfirmationAttempts attempts;
 
 	AccountConfirmation(PasswordEncoder passwordEncoder, TotpService totp, RecoveryCodeService recoveryCodes,
-			RefreshSessionRepository sessions, LinkAttempts attempts) {
+			RefreshSessionRepository sessions, ConfirmationAttempts attempts) {
 		this.passwordEncoder = passwordEncoder;
 		this.totp = totp;
 		this.recoveryCodes = recoveryCodes;
@@ -83,6 +83,7 @@ public class AccountConfirmation {
 	 * confirms is spent. Call {@link #requireOffered} first.
 	 */
 	public boolean verify(User user, Confirmation confirmation) {
+		attempts.begin(user.getId());
 		boolean confirmed;
 		if (user.hasPassword()) {
 			confirmed = !isBlank(confirmation.password())

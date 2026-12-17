@@ -32,7 +32,8 @@ class UserServiceTest {
 				mock(org.springframework.context.ApplicationEventPublisher.class),
 				mock(AuditService.class), mock(NotificationService.class), securityPolicy,
 				com.ahmadre.hinata.common.UserWordsFixture.real(),
-				com.ahmadre.hinata.richtext.TestTextChecks.allowAll());
+				com.ahmadre.hinata.richtext.TestTextChecks.allowAll(),
+				mock(com.ahmadre.hinata.me.ConfirmationAttempts.class));
 	}
 
 	@Test

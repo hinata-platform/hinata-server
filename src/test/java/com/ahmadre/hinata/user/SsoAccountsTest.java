@@ -57,7 +57,8 @@ class SsoAccountsTest {
 				mock(org.springframework.context.ApplicationEventPublisher.class),
 				mock(AuditService.class), mock(NotificationService.class), mock(SecurityPolicy.class),
 				UserWordsFixture.real(),
-				com.ahmadre.hinata.richtext.TestTextChecks.allowAll());
+				com.ahmadre.hinata.richtext.TestTextChecks.allowAll(),
+				mock(com.ahmadre.hinata.me.ConfirmationAttempts.class));
 		mongo = mock(MongoTemplate.class);
 		admission = mock(AccountAdmission.class);
 		accounts = new SsoAccounts(users, mongo, userService, mock(AuthPolicy.class), admission,
@@ -108,7 +109,8 @@ class SsoAccountsTest {
 		SsoAccounts checked = new SsoAccounts(users, mongo, new UserService(users, new BCryptPasswordEncoder(4),
 				mock(MongoTemplate.class), mock(org.springframework.context.ApplicationEventPublisher.class),
 				mock(AuditService.class), mock(NotificationService.class), mock(SecurityPolicy.class),
-				UserWordsFixture.real(), com.ahmadre.hinata.richtext.TestTextChecks.allowAll()),
+				UserWordsFixture.real(), com.ahmadre.hinata.richtext.TestTextChecks.allowAll(),
+				mock(com.ahmadre.hinata.me.ConfirmationAttempts.class)),
 				mock(AuthPolicy.class), admission, mock(SettingsService.class), mock(AuditService.class),
 				mock(NotificationService.class), UserWordsFixture.real(),
 				com.ahmadre.hinata.richtext.TestTextChecks.refusing("kys"));

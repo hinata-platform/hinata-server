@@ -439,6 +439,11 @@ public class AdminUserService {
 		if (title != null) u.setTitle(title.trim());
 		if (email != null && !email.equalsIgnoreCase(u.getEmail())) {
 			if (u.isSso()) throw ApiException.badRequest("error.user.emailManagedByProvider");
+			// The own address changes in the account, where the change is confirmed (HP-69):
+			// an administrator's session alone must not move its own mailbox.
+			if (u.getId().equals(currentUser.requireId())) {
+				throw ApiException.badRequest("error.user.cannotChangeOwnEmailHere");
+			}
 			String normalized = email.trim().toLowerCase(Locale.ROOT);
 			if (users.existsByEmailIgnoreCase(normalized)) {
 				throw ApiException.conflict("error.user.emailInUse");

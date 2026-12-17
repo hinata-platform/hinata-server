@@ -8,6 +8,7 @@ import com.ahmadre.hinata.me.RefreshSession;
 import com.ahmadre.hinata.me.TotpService;
 import com.ahmadre.hinata.setup.ServerSettings;
 import com.ahmadre.hinata.setup.SettingsService;
+import com.ahmadre.hinata.user.Role;
 import com.ahmadre.hinata.user.User;
 import com.ahmadre.hinata.user.UserRepository;
 import org.bson.Document;
@@ -27,6 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -59,7 +61,7 @@ class EmailChangeConfirmationIntegrationTest extends SocialIntegrationSupport {
 	@BeforeEach
 	void clean() {
 		for (String collection : List.of("server_settings", "audit_log", "users", "sessions",
-				"social_link_attempts", "notifications")) {
+				"social_link_attempts", "notifications", "login_attempts")) {
 			mongo.getCollection(collection).deleteMany(new Document());
 		}
 		ServerSettings stored = new ServerSettings();
@@ -210,5 +212,104 @@ class EmailChangeConfirmationIntegrationTest extends SocialIntegrationSupport {
 		change(bearer(ada), "bea@example.org", password("wrong")).andExpect(status().isForbidden());
 		change(bearer(ada), "bea@example.org", password(PASSWORD)).andExpect(status().isConflict());
 		assertThat(reloaded(ada).getPendingEmail()).isNull();
+	}
+
+	@Test
+	void theCurrentAddressIsRefusedBeforeAnythingIsAsked() throws Exception {
+		User ada = withPassword("ada");
+
+		change(bearer(ada), "ADA@example.org", "").andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.details.code").doesNotExist());
+		assertThat(audits(AuditAction.EMAIL_CHANGE_REFUSED)).isEmpty();
+	}
+
+	@Test
+	void anAccountWithAPasswordConfirmsWithItOnly() throws Exception {
+		User ada = withPassword("ada");
+		List<String> codes = withAuthenticator(ada, Instant.now().minus(Duration.ofDays(1)));
+
+		change(bearerSince(ada, Instant.now()), NEW_ADDRESS, "\"totpCode\":\"" + codes.getFirst() + "\"")
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.details.methods").value("password"));
+		assertThat(reloaded(ada).getRecoveryCodeHashes()).hasSize(codes.size());
+		assertThat(reloaded(ada).getPendingEmail()).isNull();
+	}
+
+	@Test
+	void aWrongCodeChangesNothing() throws Exception {
+		User ada = user("ada");
+		withAuthenticator(ada, Instant.now().minus(Duration.ofDays(1)));
+
+		change(bearerSince(ada, Instant.now().minus(Duration.ofHours(1))), NEW_ADDRESS, "\"totpCode\":\"000000\"")
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.details.code").value("error.me.confirmationFailed"));
+		assertThat(reloaded(ada).getPendingEmail()).isNull();
+	}
+
+	@Test
+	void guessingThePasswordElsewhereCountsTowardsTheSameLock() throws Exception {
+		User ada = withPassword("ada");
+		String body = "{\"currentPassword\":\"wrong\",\"newPassword\":\"another long password 42\"}";
+
+		int refused = 0;
+		while (refused < 20) {
+			int status = mvc.perform(post("/api/v1/auth/password").header("Authorization", bearer(ada))
+					.contentType(MediaType.APPLICATION_JSON).content(body)).andReturn().getResponse().getStatus();
+			if (status == 429) {
+				break;
+			}
+			assertThat(status).isEqualTo(400);
+			refused++;
+		}
+		assertThat(refused).isBetween(1, 19);
+		change(bearer(ada), NEW_ADDRESS, password(PASSWORD)).andExpect(status().isTooManyRequests());
+		assertThat(reloaded(ada).getPendingEmail()).isNull();
+	}
+
+	@Test
+	void guessingTheCodeAtSignInCountsTooAndOldChallengesEnd() throws Exception {
+		User ada = withPassword("ada");
+		withAuthenticator(ada, Instant.now().minus(Duration.ofDays(1)));
+		String challenge = tokens.issueMfaChallenge(ada);
+		String body = "{\"mfaToken\":\"" + challenge + "\",\"code\":\"000000\"}";
+
+		int refused = 0;
+		while (refused < 20) {
+			int status = mvc.perform(post("/api/v1/auth/2fa").contentType(MediaType.APPLICATION_JSON).content(body))
+					.andReturn().getResponse().getStatus();
+			if (status == 429) {
+				break;
+			}
+			assertThat(status).isEqualTo(401);
+			refused++;
+		}
+		assertThat(refused).isBetween(1, 19);
+
+		// A challenge from before the password changed does not complete.
+		mongo.getCollection("social_link_attempts").deleteMany(new Document());
+		User changed = reloaded(ada);
+		changed.setPasswordChangedAt(Instant.now().plusSeconds(5));
+		mongo.save(changed);
+		mvc.perform(post("/api/v1/auth/2fa").contentType(MediaType.APPLICATION_JSON).content(body))
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.details.code").doesNotExist());
+		assertThat(mongo.getCollection("social_link_attempts").countDocuments()).isZero();
+	}
+
+	@Test
+	void anAdministratorChangesTheOwnAddressInTheAccount() throws Exception {
+		User admin = withPassword("root");
+		admin.getRoles().add(Role.ADMIN);
+		mongo.save(admin);
+		User bea = user("bea");
+
+		mvc.perform(patch("/api/v1/admin/users/" + admin.getId()).header("Authorization", bearer(admin))
+				.contentType(MediaType.APPLICATION_JSON).content("{\"email\":\"" + NEW_ADDRESS + "\"}"))
+				.andExpect(status().isBadRequest());
+		assertThat(reloaded(admin).getEmail()).isEqualTo("root@example.org");
+		mvc.perform(patch("/api/v1/admin/users/" + bea.getId()).header("Authorization", bearer(admin))
+				.contentType(MediaType.APPLICATION_JSON).content("{\"email\":\"bea.new@example.org\"}"))
+				.andExpect(status().isOk());
+		assertThat(reloaded(bea).getEmail()).isEqualTo("bea.new@example.org");
 	}
 }

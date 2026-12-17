@@ -11,9 +11,23 @@ adheres to [Semantic Versioning](https://semver.org/).
   password, or, for an account without one, a code from an authenticator set
   up before the current session (`password` or `totpCode` in the body), as
   linking Apple or Google does. Without it the server answers 400
-  `error.me.confirmationRequired` and names the method; an account with
-  neither gets 409 `error.me.confirmationUnavailable`. Apps before this
-  change show the error instead of starting the change
+  `error.me.confirmationRequired` and names the method in `details.methods`;
+  a wrong one gets 403 `error.me.confirmationFailed`, too many 429
+  `error.auth.tooManyAttempts`; an account with neither gets 409
+  `error.me.confirmationUnavailable`. `error.me.emailUnchanged` comes before
+  the confirmation, `error.user.emailInUse` only after a valid one. Apps
+  before this change show the error instead of starting the change. Changes
+  requested before the update can still be confirmed from their mail for 24
+  hours
+- One lock per account counts wrong answers wherever something the account
+  has is asked again: confirming a link or an address change, the current
+  password when it is changed, the code to turn two-factor off or to renew
+  recovery codes, and the code that completes a sign-in. Past the sign-in
+  thresholds these answer 429 `error.auth.tooManyAttempts` until the lockout
+  ends. A sign-in challenge issued before the password changed no longer
+  completes, and a person suspended in between is refused at the code
+- Administrators change their own address in their account, not in the user
+  administration (400 `error.user.cannotChangeOwnEmailHere`)
 - While administrator approval is on for the instance (`requireAdminApproval`),
   every first sign-in through OpenID Connect, OAuth2, SAML or LDAP waits for an
   administrator too, also when the provider lets its people in or the address

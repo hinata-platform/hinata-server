@@ -127,6 +127,7 @@ public class UserService {
 
 	/** Names, positions and pronouns are checked before they are stored (HIN-176). */
 	private final TextCheck textCheck;
+	private final com.ahmadre.hinata.me.ConfirmationAttempts confirmationAttempts;
 
 	public User get(String id) {
 		return users.findById(id).orElseThrow(() -> ApiException.notFound("user"));
@@ -334,10 +335,15 @@ public class UserService {
 	}
 
 	public void changePassword(User user, String currentPassword, String newPassword) {
+		// Each try counts towards the account's lock: the session alone must not be able to guess
+		// the password here and then confirm anything else with it.
+		confirmationAttempts.begin(user.getId());
 		if (user.getPasswordHash() == null
 				|| !passwordEncoder.matches(currentPassword, user.getPasswordHash())) {
+			confirmationAttempts.failed(user.getId());
 			throw ApiException.badRequest("error.user.currentPasswordIncorrect");
 		}
+		confirmationAttempts.succeeded(user.getId());
 		validatePassword(newPassword);
 		user.setPasswordHash(passwordEncoder.encode(newPassword));
 		users.save(user);

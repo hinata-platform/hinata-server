@@ -53,7 +53,8 @@ class UserServiceProfileTest {
 				mock(AuditService.class),
 				mock(NotificationService.class), mock(SecurityPolicy.class),
 				UserWordsFixture.real(),
-				com.ahmadre.hinata.richtext.TestTextChecks.allowAll());
+				com.ahmadre.hinata.richtext.TestTextChecks.allowAll(),
+				mock(com.ahmadre.hinata.me.ConfirmationAttempts.class));
 	}
 
 	@Test
