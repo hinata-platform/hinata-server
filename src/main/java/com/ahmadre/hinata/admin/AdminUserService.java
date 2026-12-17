@@ -77,8 +77,7 @@ public class AdminUserService {
 		List<User> filtered = all.stream().filter(u -> {
 			if (role != null && !role.isBlank() && !hasListedRole(u, role)) return false;
 			if (status != null && !status.isBlank() && !status.equalsIgnoreCase(status(u))) return false;
-			if (origin != null && !origin.isBlank()
-					&& !origin.equalsIgnoreCase(u.getOrigin().name())) return false;
+			if (origin != null && !origin.isBlank() && !origin.equalsIgnoreCase(source(u))) return false;
 			if (!term.isEmpty()) {
 				return contains(u.getDisplayName(), term) || contains(u.getEmail(), term)
 						|| contains(u.getTitle(), term) || contains(u.getUsername(), term);
@@ -122,7 +121,7 @@ public class AdminUserService {
 		Comparator<User> cmp = switch (key == null ? "lastActive" : key) {
 			case "name" -> Comparator.comparing(u -> safe(u.getDisplayName()));
 			case "role" -> Comparator.comparing(this::effectiveRole);
-			case "origin" -> Comparator.comparing(u -> u.getOrigin().name());
+			case "origin" -> Comparator.comparing(AdminUserService::source);
 			case "status" -> Comparator.comparing(this::status);
 			case "joinedAt" -> Comparator.comparing(u -> orEpoch(u.getJoinedAt()));
 			default -> Comparator.comparing(u -> orEpoch(activityOf(activity, u).lastActive()));
@@ -499,11 +498,21 @@ public class AdminUserService {
 				u.getOrigin().name(), status(u), u.isTotpEnabled(), u.isSso(), activity.sessions(),
 				activity.lastActive(), u.getInvitedAt(), u.getInvitedBy(), u.getJoinedAt(), u.isOrgAdmin(),
 				u.getSsoLink() != null, u.isModerator(), u.isSuspended(),
-				u.isSuspended() ? u.getSuspension().until() : null);
+				u.isSuspended() ? u.getSuspension().until() : null,
+				u.socialProviders(), u.createdWith());
 	}
 
 	private static SessionService.Activity activityOf(Map<String, SessionService.Activity> activity, User u) {
 		return activity.getOrDefault(u.getId(), SessionService.Activity.NONE);
+	}
+
+	/**
+	 * Where an account came from, as the list filters and sorts it: {@code APPLE} or
+	 * {@code GOOGLE} for one a social sign-in made, otherwise its origin.
+	 */
+	static String source(User u) {
+		String created = u.createdWith();
+		return created != null ? created.toUpperCase(Locale.ROOT) : u.getOrigin().name();
 	}
 
 	private String effectiveRole(User u) {

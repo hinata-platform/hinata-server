@@ -42,5 +42,9 @@ public record AdminUserResponse(
 		 */
 		boolean suspended,
 		/** When the suspension ends by itself; null until further notice, or without one. */
-		Instant suspendedUntil) {
+		Instant suspendedUntil,
+		/** The providers the account signs in with besides its own way ({@code apple}, {@code google}). */
+		java.util.List<String> socialProviders,
+		/** The provider whose first sign-in made the account; null for one made any other way. */
+		String createdWith) {
 }

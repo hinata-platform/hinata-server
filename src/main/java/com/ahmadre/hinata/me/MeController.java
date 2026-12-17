@@ -74,7 +74,7 @@ public class MeController {
 			Instant passwordChangedAt, TwoFactorDto twoFactor,
 			NotificationPreferences notificationPreferences, String timezone,
 			TimePreferences timePreferences, TintPreferences tint,
-			Map<String, String> viewPreferences) {
+			Map<String, String> viewPreferences, List<String> socialProviders, String createdWith) {
 
 		static MeResponse from(User u) {
 			NotificationPreferences prefs = u.getNotificationPreferences();
@@ -99,7 +99,8 @@ public class MeController {
 					prefs, u.getTimezone(), time, tint,
 					// How the person last looked at each page (HP-39), so the app
 					// opens every page that way on any device.
-					new java.util.TreeMap<>(u.getViewPreferences()));
+					new java.util.TreeMap<>(u.getViewPreferences()),
+					u.socialProviders(), u.createdWith());
 		}
 	}
 

@@ -101,6 +101,33 @@ public class User {
 		return socialLinks == null ? List.of() : socialLinks;
 	}
 
+	/** The providers this account is bound to ({@code apple}, {@code google}), in the order linked. */
+	@JsonIgnore
+	public List<String> socialProviders() {
+		return getSocialLinks().stream().map(SsoLink::provider).distinct().toList();
+	}
+
+	/**
+	 * The provider whose first sign-in made this account, or null for one made any other way. A
+	 * sign-in with Apple or Google that creates an account binds it in the same write, so its link
+	 * dates from the account's creation; an invited account, or one linked later, has none.
+	 */
+	@JsonIgnore
+	public String createdWith() {
+		if (origin != Origin.LOCAL || invitedAt != null || createdAt == null) {
+			return null;
+		}
+		return getSocialLinks().stream()
+				.filter(link -> link.linkedAt() != null
+						&& java.time.Duration.between(createdAt, link.linkedAt()).abs()
+								.compareTo(CREATED_WITH_WINDOW) <= 0)
+				.map(SsoLink::provider)
+				.findFirst().orElse(null);
+	}
+
+	/** How far a link may lie from the account's creation and still be the one that made it. */
+	private static final java.time.Duration CREATED_WITH_WINDOW = java.time.Duration.ofMinutes(1);
+
 	/** Whether this account is bound to an identity at [provider] ({@code apple}, {@code google}). */
 	public boolean hasSocialLink(String provider) {
 		return getSocialLinks().stream().anyMatch(link -> link.provider().equals(provider));
