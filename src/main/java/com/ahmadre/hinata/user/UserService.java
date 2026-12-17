@@ -234,6 +234,18 @@ public class UserService {
 	public record UserDeletedEvent(String userId) {
 	}
 
+	/**
+	 * An account came in by itself and can be used now: the first sign-in with Apple, Google or
+	 * SSO created it without waiting for an administrator, or completed an invitation.
+	 */
+	public record UserJoinedEvent(String userId) {
+	}
+
+	/** Announces that [user] joined, see {@link UserJoinedEvent}. */
+	public void announceJoined(User user) {
+		events.publishEvent(new UserJoinedEvent(user.getId()));
+	}
+
 	public User createLocal(String email, String username, String displayName, String rawPassword,
 			Set<Role> roles) {
 		validatePassword(rawPassword);

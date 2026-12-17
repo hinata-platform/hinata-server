@@ -7,6 +7,26 @@ adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- Review instance for the app stores: the demo seed now also runs under the
+  `prod` profile when the `demo` profile is active too (`prod` alone still
+  never seeds). It seeds only into an empty database or one it marked before
+  (`demo_instance`), adds the accounts `reviewer` (member) and `moderator`
+  (moderator, no administration) with passwords from
+  `HINATA_DEMO_REVIEWER_PASSWORD` and `HINATA_DEMO_MODERATOR_PASSWORD`
+  (the admin's from `HINATA_DEMO_ADMIN_PASSWORD`; all three required under
+  `prod`), turns on sign-in with Apple and Google without approval and keeps
+  self-registration off. Every account that joins becomes a member of the
+  projects in `HINATA_DEMO_JOIN_PROJECTS`. The workspace is rebuilt on
+  `HINATA_DEMO_RESET_CRON` (zone `HINATA_DEMO_RESET_ZONE`) instead of on a
+  restart; the rebuild waits while a review account was active in the last
+  90 minutes, at most a day, and revokes the Apple grants of every account it
+  removes. Seeded addresses use `HINATA_DEMO_EMAIL_DOMAIN`. Every five
+  minutes the two review accounts are put back the way reviewers find them
+  (there, with the configured password, without two-step verification), and
+  the rebuild keeps OpenFLE's key and field collections.
+- `UserJoinedEvent`: published when a first sign-in with Apple, Google or SSO
+  creates an account without approval, or completes an invitation with one
+  of them.
 - Linking Apple or Google from the sign-in: a sign-in with Apple or Google
   whose address belongs to an account it is not linked to now answers 403
   `ssoAccountNotLinked` with `details.linkPledge`, a single-use code that
