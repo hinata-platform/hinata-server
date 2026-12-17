@@ -520,19 +520,46 @@ class EmailChangeConfirmationIntegrationTest extends SocialIntegrationSupport {
 	}
 
 	@Test
-	void anAuthenticatorSetUpInThisSessionDoesNotStandInForTheSignIn() throws Exception {
+	void anAuthenticatorSetUpInThisSessionLeavesNoWayToConfirm() throws Exception {
 		User ada = madeByApple("ada");
 		Instant began = Instant.now().minus(Duration.ofHours(1));
 		String code = withAuthenticator(ada, Instant.now()).getFirst();
-		CONNECT.answer("/social/verify", 200, appleProfile("someone-else"));
+		CONNECT.answer("/social/verify", 200, appleProfile("apple-ada"));
 
-		change(bearerSince(ada, began), NEW_ADDRESS, "\"totpCode\":\"" + code + "\"")
-				.andExpect(status().isBadRequest())
-				.andExpect(jsonPath("$.details.methods").value("social"));
+		// Neither the code from the session's own authenticator nor Apple stands in for the second
+		// factor the account now has.
 		change(bearerSince(ada, began), NEW_ADDRESS, "\"totpCode\":\"" + code + "\"," + appleSheet(nonce()))
-				.andExpect(status().isForbidden())
-				.andExpect(jsonPath("$.details.code").value("error.me.socialConfirmationFailed"));
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.details.code").value("error.me.confirmationUnavailable"));
 		assertThat(reloaded(ada).getPendingEmail()).isNull();
+	}
+
+	@Test
+	void anAccountWithAnEarlierAuthenticatorConfirmsWithItsCodeOnly() throws Exception {
+		User ada = madeByApple("ada");
+		withAuthenticator(ada, Instant.now().minus(Duration.ofDays(1)));
+		CONNECT.answer("/social/verify", 200, appleProfile("apple-ada"));
+		String since = bearerSince(ada, Instant.now().minus(Duration.ofHours(1)));
+
+		change(since, NEW_ADDRESS, appleSheet(nonce())).andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.details.methods").value("totp"));
+		change(since, NEW_ADDRESS, "\"totpCode\":\"000000\"," + appleSheet(nonce()))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.details.code").value("error.me.confirmationFailed"));
+		// A token that names no session cannot date the authenticator, and Apple does not stand in.
+		change(bearer(ada), NEW_ADDRESS, appleSheet(nonce())).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.details.code").value("error.me.confirmationUnavailable"));
+		assertThat(reloaded(ada).getPendingEmail()).isNull();
+	}
+
+	@Test
+	void anAccountTheDirectoryDecidesAboutIsNotConfirmedByASignIn() throws Exception {
+		User ada = madeByApple("ada");
+		ada.setSsoLink(new SsoLink("oidc", "https://idp.example.org", "ada-in-the-directory", Instant.now()));
+		mongo.save(ada);
+
+		change(bearer(ada), NEW_ADDRESS, "").andExpect(status().isConflict())
+				.andExpect(jsonPath("$.details.code").value("error.me.confirmationUnavailable"));
 	}
 
 	@Test

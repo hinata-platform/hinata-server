@@ -38,8 +38,15 @@ class SocialReconfirmation {
 		this.users = users;
 	}
 
-	/** The providers [user] is linked to that this server offers now: the ones it can confirm with. */
+	/**
+	 * The providers [user] is linked to that this server offers now: the ones it can confirm with.
+	 * None for an account a directory decides about: it does not come in through Apple or Google
+	 * either.
+	 */
 	List<String> providers(User user) {
+		if (user.isDirectoryBound()) {
+			return List.of();
+		}
 		return user.socialProviders().stream().filter(verification::isOffered).toList();
 	}
 
@@ -71,7 +78,13 @@ class SocialReconfirmation {
 		}
 		SocialProfile profile = linkCodes.redeem(proof.code(), proof.verifier())
 				.orElseThrow(() -> ApiException.refusal(HttpStatus.BAD_REQUEST, "error.social.linkCodeInvalid"));
-		verification.requireOffered(profile.provider());
+		if (!verification.isOffered(profile.provider())) {
+			// Switched off while the person was at Apple: the grant the code carried goes back.
+			if (users.findBySocialLink(profile.provider(), profile.subject()).isEmpty()) {
+				appleTokens.discard(profile);
+			}
+			verification.requireOffered(profile.provider());
+		}
 		return profile;
 	}
 }

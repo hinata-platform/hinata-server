@@ -131,13 +131,12 @@ public class MeService {
 		if (normalized.equalsIgnoreCase(user.getEmail())) {
 			throw ApiException.badRequest("error.me.emailUnchanged");
 		}
-		confirmations.requireOffered(user, confirmation, AccountConfirmation.Step.EMAIL_CHANGE);
-		if (!confirmations.verify(user, confirmation, AccountConfirmation.Step.EMAIL_CHANGE)) {
+		String method = confirmations.requireOffered(user, confirmation, AccountConfirmation.Step.EMAIL_CHANGE);
+		if (!confirmations.verify(user, confirmation, method)) {
 			audit.event(AuditAction.EMAIL_CHANGE_REFUSED).actor(user)
 					.meta("reason", "confirmationFailed").log();
 			throw ApiException.refusal(HttpStatus.FORBIDDEN,
-					confirmations.confirmsWithSignIn(user, confirmation, AccountConfirmation.Step.EMAIL_CHANGE)
-							? "error.me.socialConfirmationFailed"
+					"social".equals(method) ? "error.me.socialConfirmationFailed"
 							: "error.me.confirmationFailed");
 		}
 		// Only now, so a session cannot ask which addresses are taken. A recovery code that

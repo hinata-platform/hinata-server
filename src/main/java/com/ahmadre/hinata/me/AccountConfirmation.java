@@ -95,8 +95,11 @@ public class AccountConfirmation {
 	 * way to confirm [step] (409), or the request names none (400, with the method the account
 	 * confirms with and, for "social", the providers it can use, comma-separated), or the account is locked after
 	 * wrong tries (429).
+	 *
+	 * @return the method the account confirms [step] with: hand it to {@link #verify}, which checks
+	 *         that one and no other, so nothing looked up in between can change it
 	 */
-	public void requireOffered(User user, Confirmation confirmation, Step step) {
+	public String requireOffered(User user, Confirmation confirmation, Step step) {
 		String method = method(user, confirmation, step);
 		if (method == null) {
 			throw ApiException.refusal(HttpStatus.CONFLICT, step.unavailable);
@@ -115,18 +118,15 @@ public class AccountConfirmation {
 			throw ApiException.refusal(HttpStatus.BAD_REQUEST, step.required, details);
 		}
 		attempts.assertNotBlocked(scope(user), user.getId());
+		return method;
 	}
 
 	/**
-	 * Whether the confirmation holds for [step], by the one method the account confirms it with,
-	 * counting a wrong one towards the lock. A recovery code that confirms is spent; so is a fresh
-	 * sign-in, right or wrong. Call {@link #requireOffered} first.
+	 * Whether the confirmation holds by [method], the one {@link #requireOffered} returned, counting
+	 * a wrong one towards the lock. A recovery code that confirms is spent; so is a fresh sign-in,
+	 * right or wrong.
 	 */
-	public boolean verify(User user, Confirmation confirmation, Step step) {
-		String method = method(user, confirmation, step);
-		if (method == null) {
-			return false;
-		}
+	public boolean verify(User user, Confirmation confirmation, String method) {
 		if (method.equals("social")) {
 			// Resolved outside the count: a token Connect refuses, or a spent code, says nothing
 			// about the account.
@@ -141,15 +141,12 @@ public class AccountConfirmation {
 						|| recoveryCodes.consume(user, confirmation.totpCode())));
 	}
 
-	/** Whether a fresh sign-in with Apple or Google is what confirms [step] for this account. */
-	public boolean confirmsWithSignIn(User user, Confirmation confirmation, Step step) {
-		return "social".equals(method(user, confirmation, step));
-	}
-
 	/**
 	 * What confirms [step] for this account: "password", "totp", "social" or null. The password,
 	 * when there is one, so an authenticator set up from the session cannot stand in for it; a
-	 * fresh sign-in only where neither is there, so it cannot stand in for either.
+	 * fresh sign-in only for an account with no authenticator at all, so it stands in for neither:
+	 * an authenticator set up from the session, or one the session cannot be dated against, still
+	 * leaves the account unable to confirm.
 	 */
 	private String method(User user, Confirmation confirmation, Step step) {
 		if (user.hasPassword()) {
@@ -157,6 +154,9 @@ public class AccountConfirmation {
 		}
 		if (earlierAuthenticator(user, confirmation)) {
 			return "totp";
+		}
+		if (user.isTotpEnabled()) {
+			return null;
 		}
 		List<String> providers = step.social ? social.providers(user) : List.of();
 		return providers.isEmpty() ? null : "social";
