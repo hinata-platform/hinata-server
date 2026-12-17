@@ -269,7 +269,7 @@ public class SocialLinkService {
 	}
 
 	private void confirm(User user, Confirmation confirmation, String provider) {
-		if (!confirmations.verify(user, confirmation)) {
+		if (!confirmations.verify(user, confirmation, AccountConfirmation.Step.LINK)) {
 			audit.event(AuditAction.SOCIAL_REFUSED).actor(user)
 					.meta("provider", provider)
 					.meta("reason", "confirmationFailed")

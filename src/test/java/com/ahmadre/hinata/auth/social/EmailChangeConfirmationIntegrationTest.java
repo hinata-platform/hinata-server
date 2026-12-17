@@ -9,11 +9,13 @@ import com.ahmadre.hinata.me.TotpService;
 import com.ahmadre.hinata.setup.ServerSettings;
 import com.ahmadre.hinata.setup.SettingsService;
 import com.ahmadre.hinata.user.Role;
+import com.ahmadre.hinata.user.SsoLink;
 import com.ahmadre.hinata.user.User;
 import com.ahmadre.hinata.user.UserRepository;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import com.jayway.jsonpath.JsonPath;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
@@ -27,6 +29,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 
+import static com.ahmadre.hinata.auth.sso.SsoHandoffService.challengeOf;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -57,16 +60,60 @@ class EmailChangeConfirmationIntegrationTest extends SocialIntegrationSupport {
 	TotpService totp;
 	@Autowired
 	RecoveryCodeService recoveryCodes;
+	@Autowired
+	SocialLinkCodes linkCodes;
+
+	/** What the app that starts a browser sign-in keeps to itself. */
+	private static final String VERIFIER = "the-verifier-only-the-starting-app-holds-0123456789";
 
 	@BeforeEach
 	void clean() {
 		for (String collection : List.of("server_settings", "audit_log", "users", "sessions",
-				"social_link_attempts", "notifications", "login_attempts")) {
+				"social_link_attempts", "notifications", "login_attempts", "social_nonces", "social_apple_tokens",
+				"social_link_codes")) {
 			mongo.getCollection(collection).deleteMany(new Document());
 		}
 		ServerSettings stored = new ServerSettings();
 		stored.setSetupCompleted(true);
+		stored.getApp().setSocialAppleEnabled(true);
 		settings.save(stored);
+		CONNECT.answer("/social/apple/revoke", 204, "");
+	}
+
+	/** Connect checks the next Apple token into [subject], with a grant. */
+	private static String appleProfile(String subject) {
+		return """
+				{"provider":"apple","issuer":"https://appleid.apple.com","subject":"%s",
+				"email":"x7k2@privaterelay.appleid.com","emailVerified":true,"privateRelay":true,"name":null,
+				"hostedDomain":null,"appleRefreshToken":"v1.sealed-%s","appleClientId":"com.ahmadre.hinata"}""".formatted(subject, subject);
+	}
+
+	/** An account Apple made, behind a relay address, with neither password nor authenticator. */
+	private User madeByApple(String username) {
+		User user = user(username);
+		user.setEmail(username + "@privaterelay.appleid.com");
+		user.setSocialLinks(new ArrayList<>(List.of(
+				new SsoLink("apple", "https://appleid.apple.com", "apple-" + username, Instant.now()))));
+		return mongo.save(user);
+	}
+
+	private String nonce() throws Exception {
+		String body = mvc.perform(post("/api/v1/auth/social/apple/nonce")).andExpect(status().isOk())
+				.andReturn().getResponse().getContentAsString();
+		return JsonPath.read(body, "$.nonce");
+	}
+
+	private static String appleSheet(String nonce) {
+		return "\"social\":{\"provider\":\"apple\",\"idToken\":\"id.token.value\",\"authorizationCode\":\"code-1\","
+				+ "\"nonce\":\"" + nonce + "\"}";
+	}
+
+	private static String browserCode(String code, String verifier) {
+		return "\"social\":{\"code\":\"" + code + "\",\"verifier\":\"" + verifier + "\"}";
+	}
+
+	private long grants() {
+		return mongo.getCollection("social_apple_tokens").countDocuments();
 	}
 
 	private User withPassword(String username) {
@@ -395,5 +442,131 @@ class EmailChangeConfirmationIntegrationTest extends SocialIntegrationSupport {
 				.contentType(MediaType.APPLICATION_JSON).content("{\"email\":\"bea.new@example.org\"}"))
 				.andExpect(status().isOk());
 		assertThat(reloaded(bea).getEmail()).isEqualTo("bea.new@example.org");
+	}
+
+	// --- A fresh sign-in with Apple or Google (HP-77) ------------------------
+
+	@Test
+	void withNeitherTheServerAsksForASignInWithTheLinkedProvider() throws Exception {
+		User ada = madeByApple("ada");
+
+		change(bearer(ada), NEW_ADDRESS, "").andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.details.code").value("error.me.confirmationRequired"))
+				.andExpect(jsonPath("$.details.methods").value("social"))
+				.andExpect(jsonPath("$.details.providers").value("apple"));
+	}
+
+	@Test
+	void aFreshAppleSignInConfirmsTheChange_andItsGrantIsKept() throws Exception {
+		User ada = madeByApple("ada");
+		CONNECT.answer("/social/verify", 200, appleProfile("apple-ada"));
+
+		change(bearer(ada), NEW_ADDRESS, appleSheet(nonce())).andExpect(status().isAccepted());
+
+		assertThat(reloaded(ada).getPendingEmail()).isEqualTo(NEW_ADDRESS);
+		assertThat(audits(AuditAction.EMAIL_CHANGE_REQUESTED)).hasSize(1);
+		assertThat(grants()).isEqualTo(1);
+	}
+
+	@Test
+	void aBrowserCodeWithAnotherVerifierConfirmsNothing() throws Exception {
+		User ada = madeByApple("ada");
+		String code = linkCodes.issue(new com.ahmadre.hinata.auth.social.SocialProfile("apple",
+				"https://appleid.apple.com", "apple-ada", null, true, true, null, null, "v1.sealed", "com.ahmadre.hinata"),
+				challengeOf(VERIFIER));
+
+		change(bearer(ada), NEW_ADDRESS, browserCode(code, "another-verifier-the-starting-app-never-held-0123"))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.details.code").value("error.social.linkCodeInvalid"));
+		assertThat(reloaded(ada).getPendingEmail()).isNull();
+	}
+
+	@Test
+	void aBrowserCodeWithItsVerifierConfirmsTheChange() throws Exception {
+		User ada = madeByApple("ada");
+		String code = linkCodes.issue(new com.ahmadre.hinata.auth.social.SocialProfile("apple",
+				"https://appleid.apple.com", "apple-ada", null, true, true, null, null, "v1.sealed", "com.ahmadre.hinata"),
+				challengeOf(VERIFIER));
+
+		change(bearer(ada), NEW_ADDRESS, browserCode(code, VERIFIER)).andExpect(status().isAccepted());
+
+		assertThat(reloaded(ada).getPendingEmail()).isEqualTo(NEW_ADDRESS);
+	}
+
+	@Test
+	void anotherAppleIdConfirmsNothing_andCountsAsWrong() throws Exception {
+		User ada = madeByApple("ada");
+		CONNECT.answer("/social/verify", 200, appleProfile("someone-else"));
+
+		change(bearer(ada), NEW_ADDRESS, appleSheet(nonce())).andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.details.code").value("error.me.socialConfirmationFailed"));
+
+		assertThat(reloaded(ada).getPendingEmail()).isNull();
+		assertThat(audits(AuditAction.EMAIL_CHANGE_REFUSED)).hasSize(1);
+		assertThat(mongo.getCollection("social_link_attempts").countDocuments()).isPositive();
+		assertThat(grants()).isZero();
+	}
+
+	@Test
+	void aNonceConfirmsOnce() throws Exception {
+		User ada = madeByApple("ada");
+		CONNECT.answer("/social/verify", 200, appleProfile("apple-ada"));
+		String nonce = nonce();
+
+		change(bearer(ada), NEW_ADDRESS, appleSheet(nonce)).andExpect(status().isAccepted());
+		change(bearer(ada), "ada.other@example.org", appleSheet(nonce)).andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.details.code").value("error.social.invalidNonce"));
+		assertThat(reloaded(ada).getPendingEmail()).isEqualTo(NEW_ADDRESS);
+	}
+
+	@Test
+	void anAuthenticatorSetUpInThisSessionDoesNotStandInForTheSignIn() throws Exception {
+		User ada = madeByApple("ada");
+		Instant began = Instant.now().minus(Duration.ofHours(1));
+		String code = withAuthenticator(ada, Instant.now()).getFirst();
+		CONNECT.answer("/social/verify", 200, appleProfile("someone-else"));
+
+		change(bearerSince(ada, began), NEW_ADDRESS, "\"totpCode\":\"" + code + "\"")
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.details.methods").value("social"));
+		change(bearerSince(ada, began), NEW_ADDRESS, "\"totpCode\":\"" + code + "\"," + appleSheet(nonce()))
+				.andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.details.code").value("error.me.socialConfirmationFailed"));
+		assertThat(reloaded(ada).getPendingEmail()).isNull();
+	}
+
+	@Test
+	void anAccountWithAPasswordCannotConfirmWithASignIn() throws Exception {
+		User ada = withPassword("ada");
+		ada.setSocialLinks(new ArrayList<>(List.of(
+				new SsoLink("apple", "https://appleid.apple.com", "apple-ada", Instant.now()))));
+		mongo.save(ada);
+		CONNECT.answer("/social/verify", 200, appleProfile("apple-ada"));
+
+		change(bearer(ada), NEW_ADDRESS, appleSheet(nonce())).andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.details.methods").value("password"));
+		assertThat(reloaded(ada).getPendingEmail()).isNull();
+	}
+
+	@Test
+	void aProviderSwitchedOffNoLongerConfirms() throws Exception {
+		User ada = madeByApple("ada");
+		ServerSettings stored = settings.get();
+		stored.getApp().setSocialAppleEnabled(false);
+		settings.save(stored);
+
+		change(bearer(ada), NEW_ADDRESS, "").andExpect(status().isConflict())
+				.andExpect(jsonPath("$.details.code").value("error.me.confirmationUnavailable"));
+	}
+
+	@Test
+	void linkingAnotherProviderStillTakesAPassword() throws Exception {
+		User ada = madeByApple("ada");
+
+		mvc.perform(post("/api/v1/me/social/link/complete").header("Authorization", bearer(ada))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"code\":\"any-code\",\"verifier\":\"" + VERIFIER + "\"}"))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.details.code").value("error.social.confirmationUnavailable"));
 	}
 }
