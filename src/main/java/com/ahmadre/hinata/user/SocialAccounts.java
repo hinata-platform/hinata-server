@@ -88,12 +88,19 @@ public class SocialAccounts {
 		if (!isAddress(profile.email())) {
 			throw new SignInRefusedException(SignInRefusal.SSO_NO_EMAIL, null);
 		}
-		// Apple's addresses are confirmed by Apple; Google says so per address.
-		if (SocialAvailability.GOOGLE.equals(profile.provider()) && !profile.emailVerified()) {
+		// Both say per address whether it is confirmed. Apple confirms every Apple Account's
+		// address and its relay addresses, but not always those of managed accounts.
+		if (!profile.emailVerified()) {
 			throw new SignInRefusedException(SignInRefusal.SSO_EMAIL_NOT_VERIFIED, null);
 		}
-		if (users.existsByEmailIgnoreCase(profile.email())) {
-			throw new SignInRefusedException(SignInRefusal.SSO_ACCOUNT_NOT_LINKED, null);
+		Optional<User> sameAddress = users.findByEmailIgnoreCase(profile.email());
+		if (sameAddress.isPresent()) {
+			// Never linked by the address alone (HP-71): the account is named so its owner can be
+			// offered the link after signing in with its own factors, unless it is bound to another
+			// subject at this provider already, which no sign-in can change.
+			User account = sameAddress.get();
+			throw new SignInRefusedException(SignInRefusal.SSO_ACCOUNT_NOT_LINKED,
+					account.hasSocialLink(profile.provider()) ? null : account);
 		}
 		return create(profile, mayRetry);
 	}
@@ -165,6 +172,11 @@ public class SocialAccounts {
 	}
 
 	private static User admit(User account) {
+		// An account the directory answers for signs in through the directory only, also where
+		// Apple or Google were linked to it before that rule: the directory may have shut it.
+		if (account.isDirectoryBound()) {
+			throw new SignInRefusedException(SignInRefusal.SSO_ACCOUNT_NOT_LINKED, null);
+		}
 		Optional<SignInRefusal> refusal = SignInRefusal.of(account);
 		if (refusal.isPresent()) {
 			throw new SignInRefusedException(refusal.get(), account);

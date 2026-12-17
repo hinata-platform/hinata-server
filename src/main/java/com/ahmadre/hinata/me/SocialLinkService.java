@@ -5,6 +5,8 @@ import com.ahmadre.hinata.audit.AuditService;
 import com.ahmadre.hinata.auth.social.AppleTokens;
 import com.ahmadre.hinata.auth.social.SocialAvailability;
 import com.ahmadre.hinata.auth.social.SocialLinkCodes;
+import com.ahmadre.hinata.auth.social.SocialLinkPledge;
+import com.ahmadre.hinata.auth.social.SocialLinkPledges;
 import com.ahmadre.hinata.auth.social.SocialProfile;
 import com.ahmadre.hinata.auth.social.SocialVerification;
 import com.ahmadre.hinata.common.ApiException;
@@ -33,6 +35,8 @@ import java.util.Optional;
 @Service
 public class SocialLinkService {
 
+	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SocialLinkService.class);
+
 	private final UserRepository users;
 	private final SocialAccounts accounts;
 	private final SocialVerification verification;
@@ -43,11 +47,13 @@ public class SocialLinkService {
 	private final AuditService audit;
 	private final NotificationService notifications;
 	private final UserWords words;
+	private final SocialLinkPledges pledges;
 
 	public SocialLinkService(UserRepository users, SocialAccounts accounts, SocialVerification verification,
 			SocialLinkCodes linkCodes, SocialAvailability availability, AppleTokens appleTokens,
 			AccountConfirmation confirmations, AuditService audit, NotificationService notifications,
-			UserWords words) {
+			UserWords words, SocialLinkPledges pledges) {
+		this.pledges = pledges;
 		this.users = users;
 		this.accounts = accounts;
 		this.verification = verification;
@@ -77,7 +83,7 @@ public class SocialLinkService {
 	public Status status(User user) {
 		List<Link> links = user.getSocialLinks().stream().map(link -> new Link(link.provider(), link.linkedAt()))
 				.toList();
-		List<String> offered = user.isSso() ? List.of() : availability.offered();
+		List<String> offered = user.isDirectoryBound() ? List.of() : availability.offered();
 		return new Status(links, user.hasPassword(), offered);
 	}
 
@@ -103,6 +109,94 @@ public class SocialLinkService {
 				.orElseThrow(() -> ApiException.refusal(HttpStatus.BAD_REQUEST, "error.social.linkCodeInvalid"));
 		verification.requireOffered(profile.provider());
 		return bind(user, profile, confirmation);
+	}
+
+	/**
+	 * What came of a pledge carried into a sign-in (HP-71): the provider now linked, or, with no
+	 * provider, the reason nothing was, as the apps know it.
+	 */
+	public record PledgeOutcome(String provider, String refusal) {
+
+		static PledgeOutcome linked(String provider) {
+			return new PledgeOutcome(provider, null);
+		}
+
+		static PledgeOutcome refused(String provider, String refusal) {
+			return new PledgeOutcome(provider, refusal);
+		}
+	}
+
+	/**
+	 * Redeems the pledge behind [code] for [user], who has just signed in with the account's own
+	 * factors, the second step included (HP-71), on the app holding [verifier], the verifier behind
+	 * the challenge the refused sign-in started with. The pledge is spent whatever comes of it; it
+	 * links only the account it was made for, only while it counts, only while the provider is
+	 * offered and only a subject no other account holds.
+	 */
+	public PledgeOutcome redeemPledge(User user, String code, String verifier) {
+		Optional<SocialLinkPledge> taken = pledges.take(code, verifier, user.getId());
+		if (taken.isEmpty()) {
+			return PledgeOutcome.refused(null, "expired");
+		}
+		SocialLinkPledge pledge = taken.get();
+		SocialProfile profile = pledge.profile();
+		String provider = profile.provider();
+		String refusal = pledgeRefusal(reloaded(user), profile);
+		if (refusal == null) {
+			switch (accounts.link(user, profile)) {
+				case ALREADY_LINKED -> refusal = "alreadyLinked";
+				case LINKED_ELSEWHERE -> refusal = "linkedElsewhere";
+				case LINKED -> {
+					// Below.
+				}
+			}
+		}
+		if (refusal != null) {
+			if (heldBy(user, profile)) {
+				// The account holds this subject already, linked meanwhile from elsewhere: the grant
+				// stays with it, as it does for a link made again from the account.
+				appleTokens.keep(user.getId(), profile);
+			} else {
+				appleTokens.discard(profile);
+			}
+			audit.event(AuditAction.SOCIAL_REFUSED).actor(user)
+					.meta("provider", provider)
+					.meta("reason", "pledge." + refusal)
+					.log();
+			return PledgeOutcome.refused(provider, refusal);
+		}
+		// Linked: what follows must not report it otherwise.
+		try {
+			appleTokens.keep(user.getId(), profile);
+			audit.event(AuditAction.SOCIAL_LINKED).actor(user).meta("provider", provider).meta("via", "signIn")
+					.log();
+			notifications.notifySecurityAlert(user, words.of(user, "notify.security.socialLinked.title"),
+					words.of(user, "notify.security.socialLinked.body", providerName(provider)));
+		} catch (RuntimeException failed) {
+			log.warn("After linking from the sign-in: {}", failed.getClass().getSimpleName());
+		}
+		return PledgeOutcome.linked(provider);
+	}
+
+	/** Whether [user] is the account that holds [profile]'s subject. */
+	private boolean heldBy(User user, SocialProfile profile) {
+		return users.findBySocialLink(profile.provider(), profile.subject())
+				.map(holder -> holder.getId().equals(user.getId())).orElse(false);
+	}
+
+	/** Why [profile] may not be linked to [user] now, or null. */
+	private String pledgeRefusal(User user, SocialProfile profile) {
+		if (user.isDirectoryBound()) {
+			return "linkNotAllowed";
+		}
+		if (!verification.isOffered(profile.provider())) {
+			return "notOffered";
+		}
+		Optional<User> holder = users.findBySocialLink(profile.provider(), profile.subject());
+		if (holder.isPresent()) {
+			return holder.get().getId().equals(user.getId()) ? "alreadyLinked" : "linkedElsewhere";
+		}
+		return user.hasSocialLink(profile.provider()) ? "alreadyLinked" : null;
 	}
 
 	/** Lets go of [provider]; Apple is asked to forget the grant. */
@@ -167,9 +261,9 @@ public class SocialLinkService {
 		return status(reloaded(user));
 	}
 
-	/** SSO accounts are the directory's: they link nothing. */
+	/** Accounts a directory decides about link nothing. */
 	private static void mayLink(User user) {
-		if (user.isSso()) {
+		if (user.isDirectoryBound()) {
 			throw ApiException.refusal(HttpStatus.FORBIDDEN, "error.social.linkNotAllowed");
 		}
 	}

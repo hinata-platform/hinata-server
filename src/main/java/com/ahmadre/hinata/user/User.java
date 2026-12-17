@@ -380,6 +380,15 @@ public class User {
 		return origin != null && origin != Origin.LOCAL;
 	}
 
+	/**
+	 * Whether a directory decides about this account: it came from OIDC, SAML or LDAP, or a local
+	 * account was bound to such an identity by its address. Neither may link Apple or Google, or
+	 * the account would stay reachable after the directory locked the person out.
+	 */
+	public boolean isDirectoryBound() {
+		return isSso() || ssoLink != null;
+	}
+
 	/** A still-pending invitation: created by an admin but never accepted. */
 	public boolean isInvitePending() {
 		return invitedAt != null && joinedAt == null;

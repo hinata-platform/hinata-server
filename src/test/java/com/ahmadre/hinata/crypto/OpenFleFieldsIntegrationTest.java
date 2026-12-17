@@ -5,6 +5,7 @@ import com.ahmadre.hinata.git.GitOAuthSession;
 import com.ahmadre.hinata.mailingest.IngestConnection;
 import com.ahmadre.hinata.auth.social.AppleToken;
 import com.ahmadre.hinata.auth.social.SocialLinkCode;
+import com.ahmadre.hinata.auth.social.SocialLinkPledge;
 import com.ahmadre.hinata.auth.social.SocialKey;
 import com.ahmadre.hinata.notification.ConnectEnrollment;
 import com.ahmadre.hinata.project.Project;
@@ -88,7 +89,8 @@ class OpenFleFieldsIntegrationTest {
 		}
 		earlier = new MongoTemplate(rawClient, mongo.getDb().getName());
 		for (String collection : List.of("users", "ingest_connections", "connect_enrollment", "server_settings",
-				"projects", "git_oauth_sessions", "social_key", "social_apple_tokens")) {
+				"projects", "git_oauth_sessions", "social_key", "social_apple_tokens", "social_link_codes",
+				"social_link_pledges")) {
 			mongo.remove(new Query(), collection);
 		}
 	}
@@ -163,6 +165,8 @@ class OpenFleFieldsIntegrationTest {
 		mongo.save(SocialLinkCode.builder().code("l1").challenge("c").provider("apple").subject("pw-ada")
 				.email("ada@privaterelay.appleid.com").name("Ada").appleRefreshToken("apple-link-grant")
 				.createdAt(java.time.Instant.now()).build());
+		mongo.save(SocialLinkPledge.builder().hash("h1").accountId("u1").provider("apple").subject("pw-ada")
+				.appleRefreshToken("apple-pledge-grant").createdAt(java.time.Instant.now()).build());
 		mongo.save(Project.builder().id("p1").key("P1").name("P")
 				.git(Project.Git.builder().id("g1").provider("github").token("ghp_main").webhookSecret("whsec_main").build())
 				.extraRepos(new ArrayList<>(List.of(Project.Git.builder().id("g2").provider("gitlab").token("glpat_extra").build())))
@@ -193,6 +197,7 @@ class OpenFleFieldsIntegrationTest {
 		assertThat(linkCode.getEmail()).isEqualTo("ada@privaterelay.appleid.com");
 		assertThat(linkCode.getName()).isEqualTo("Ada");
 		assertThat(linkCode.getAppleRefreshToken()).isEqualTo("apple-link-grant");
+		assertThat(mongo.findById("h1", SocialLinkPledge.class).getAppleRefreshToken()).isEqualTo("apple-pledge-grant");
 		Project project = mongo.findById("p1", Project.class);
 		assertThat(project.getGit().getToken()).isEqualTo("ghp_main");
 		assertThat(project.getGit().getWebhookSecret()).isEqualTo("whsec_main");

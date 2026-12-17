@@ -1,6 +1,7 @@
 package com.ahmadre.hinata.auth;
 
 import com.ahmadre.hinata.common.ApiException;
+import com.ahmadre.hinata.me.SocialLinkService;
 import com.ahmadre.hinata.user.HouseRules;
 import com.ahmadre.hinata.user.User;
 import com.ahmadre.hinata.user.UserService;
@@ -10,6 +11,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -31,15 +33,28 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class AuthController {
 
+	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AuthController.class);
+
 	private final AuthService authService;
 	private final UserService userService;
 	private final CurrentUser currentUser;
 	private final JwtDecoder jwtDecoder;
 	private final com.ahmadre.hinata.user.UserRepository users;
 	private final com.ahmadre.hinata.config.ClientIpResolver clientIpResolver;
+	private final SocialLinkService socialLinks;
 	private final ObjectProvider<HouseRules> houseRules;
 
-	public record LoginRequest(@NotBlank String identifier, @NotBlank String password) {
+	/**
+	 * [linkPledge] is the code a refused Apple or Google sign-in handed out (HP-71): it links that
+	 * provider once the sign-in is complete, the second step included. [linkVerifier] is the
+	 * verifier behind the challenge the app started that sign-in with; without it nothing links.
+	 */
+	public record LoginRequest(@NotBlank String identifier, @NotBlank String password,
+			@Size(max = 128) String linkPledge, @Size(max = 128) String linkVerifier) {
+
+		public LoginRequest(String identifier, String password) {
+			this(identifier, password, null, null);
+		}
 	}
 
 	public record RefreshRequest(@NotBlank String refreshToken) {
@@ -48,12 +63,27 @@ public class AuthController {
 	public record ChangePasswordRequest(@NotBlank String currentPassword, @NotBlank String newPassword) {
 	}
 
-	public record TwoFactorRequest(@NotBlank String mfaToken, @NotBlank String code) {
+	/** [linkPledge] and [linkVerifier] as in {@link LoginRequest}, carried again into the second step. */
+	public record TwoFactorRequest(@NotBlank String mfaToken, @NotBlank String code,
+			@Size(max = 128) String linkPledge, @Size(max = 128) String linkVerifier) {
+
+		public TwoFactorRequest(String mfaToken, String code) {
+			this(mfaToken, code, null, null);
+		}
 	}
 
-	/** Either a token pair (no 2FA) or a challenge prompting for a TOTP code. */
+	/**
+	 * Either a token pair (no 2FA) or a challenge prompting for a TOTP code. After a sign-in that
+	 * carried a link pledge, [linkedProvider] names the provider it linked, or [linkRefused] says
+	 * why it linked nothing (HP-71); both null otherwise.
+	 */
 	public record LoginResponse(boolean mfaRequired, String mfaToken, String accessToken,
-			String refreshToken, Long expiresIn, UserResponse user) {
+			String refreshToken, Long expiresIn, UserResponse user, String linkedProvider, String linkRefused) {
+
+		public LoginResponse(boolean mfaRequired, String mfaToken, String accessToken, String refreshToken,
+				Long expiresIn, UserResponse user) {
+			this(mfaRequired, mfaToken, accessToken, refreshToken, expiresIn, user, null, null);
+		}
 	}
 
 	/**
@@ -80,7 +110,10 @@ public class AuthController {
 		}
 	}
 
-	@Operation(summary = "Login with email/username + password", description = "Returns a JWT access token and refresh token pair.")
+	@Operation(summary = "Login with email/username + password", description = "Returns a JWT access token and "
+			+ "refresh token pair. With linkPledge and linkVerifier from a refused Apple or Google sign-in, a "
+			+ "complete sign-in with the account's own password links that provider: linkedProvider names it, "
+			+ "or linkRefused says why nothing was linked. With 2FA the pledge goes with the second step.")
 	@ApiResponse(responseCode = "200", description = "Authenticated")
 	@ApiResponse(responseCode = "401", description = "Bad credentials or account locked")
 	@SecurityRequirements
@@ -90,19 +123,49 @@ public class AuthController {
 		AuthService.AuthOutcome outcome = authService.login(request.identifier().trim(),
 				request.password(), clientIpResolver.resolve(http), http.getHeader("User-Agent"));
 		if (outcome.mfaRequired()) {
+			// The pledge waits for the second step, which carries it again.
 			return new LoginResponse(true, outcome.mfaToken(), null, null, null, null);
 		}
-		return toLoginResponse(outcome.user(), outcome.tokens());
+		return withPledge(toLoginResponse(outcome.user(), outcome.tokens()), outcome.user(), outcome.password(),
+				request.linkPledge(), request.linkVerifier());
 	}
 
-	@Operation(summary = "Complete a 2FA login challenge with a TOTP / recovery code")
+	@Operation(summary = "Complete a 2FA login challenge with a TOTP / recovery code", description = "Takes "
+			+ "linkPledge and linkVerifier as /login does; they link only when the first step was the account's "
+			+ "own password.")
 	@SecurityRequirements
 	@PostMapping("/2fa")
 	public LoginResponse twoFactor(@RequestBody @jakarta.validation.Valid TwoFactorRequest request,
 			HttpServletRequest http) {
 		AuthService.LoginResult result = authService.completeMfa(request.mfaToken(),
 				request.code().trim(), clientIpResolver.resolve(http), http.getHeader("User-Agent"));
-		return toLoginResponse(result.user(), result.tokens());
+		return withPledge(toLoginResponse(result.user(), result.tokens()), result.user(), result.password(),
+				request.linkPledge(), request.linkVerifier());
+	}
+
+	/**
+	 * [response], with what came of [pledge] once the sign-in is complete (HP-71). A pledge is
+	 * taken only after the account's own password: a sign-in through the directory, or a second
+	 * step after Apple or Google, links nothing.
+	 */
+	private LoginResponse withPledge(LoginResponse response, User user, boolean password, String pledge,
+			String verifier) {
+		if (pledge == null || pledge.isBlank()) {
+			return response;
+		}
+		SocialLinkService.PledgeOutcome outcome;
+		try {
+			outcome = password ? socialLinks.redeemPledge(user, pledge, verifier)
+					: new SocialLinkService.PledgeOutcome(null, "linkNotAllowed");
+		} catch (RuntimeException failed) {
+			// The sign-in is complete and its session issued: it stands, and the link is reported
+			// as not made rather than the sign-in as failed.
+			log.warn("Linking from the sign-in failed: {}", failed.getClass().getSimpleName());
+			outcome = new SocialLinkService.PledgeOutcome(null, "failed");
+		}
+		return new LoginResponse(response.mfaRequired(), response.mfaToken(), response.accessToken(),
+				response.refreshToken(), response.expiresIn(), response.user(),
+				outcome.refusal() == null ? outcome.provider() : null, outcome.refusal());
 	}
 
 	@Operation(summary = "Exchange a refresh token for a new token pair")

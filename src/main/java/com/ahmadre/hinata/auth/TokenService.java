@@ -26,6 +26,8 @@ public class TokenService {
 	public static final String TYPE_ACCESS = "access";
 	public static final String TYPE_REFRESH = "refresh";
 	public static final String TYPE_MFA = "mfa";
+	/** On a 2FA challenge: whether the first step was the account's own password. */
+	static final String CLAIM_PASSWORD = "pwd";
 	public static final String TYPE_DOWNLOAD = "download";
 	public static final String CLAIM_PURPOSE = "purpose";
 	public static final String PURPOSE_DATA_EXPORT = "data-export";
@@ -68,8 +70,11 @@ public class TokenService {
 				accessSeconds);
 	}
 
-	/** A short-lived token proving a password was accepted, pending a 2FA code. */
-	public String issueMfaChallenge(User user) {
+	/**
+	 * A short-lived token proving the first step was accepted, pending a 2FA code. [password]: the
+	 * first step was the account's own password, not a directory or Apple or Google.
+	 */
+	public String issueMfaChallenge(User user, boolean password) {
 		Instant now = Instant.now();
 		JwtClaimsSet claims = JwtClaimsSet.builder()
 				.issuer(properties.getBaseUrl())
@@ -77,6 +82,7 @@ public class TokenService {
 				.issuedAt(now)
 				.expiresAt(now.plusSeconds(300))
 				.claim(CLAIM_TYPE, TYPE_MFA)
+				.claim(CLAIM_PASSWORD, password)
 				.build();
 		return encoder.encode(JwtEncoderParameters.from(
 				JwsHeader.with(MacAlgorithm.HS512).build(), claims)).getTokenValue();
@@ -151,6 +157,11 @@ public class TokenService {
 
 	public static boolean isMfaToken(Jwt jwt) {
 		return TYPE_MFA.equals(jwt.getClaimAsString(CLAIM_TYPE));
+	}
+
+	/** Whether the 2FA challenge [jwt] followed the account's own password. */
+	public static boolean followsPassword(Jwt jwt) {
+		return Boolean.TRUE.equals(jwt.getClaimAsBoolean(CLAIM_PASSWORD));
 	}
 
 	public static String sessionId(Jwt jwt) {

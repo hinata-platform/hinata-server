@@ -57,7 +57,8 @@ class SocialBrowserIntegrationTest extends SocialIntegrationSupport {
 
 	@BeforeEach
 	void bothOffered() {
-		for (String collection : List.of("server_settings", "audit_log", "users", "social_flows", "sessions")) {
+		for (String collection : List.of("server_settings", "audit_log", "users", "social_flows", "sessions",
+				"social_link_pledges")) {
 			mongo.getCollection(collection).deleteMany(new Document());
 		}
 		ServerSettings stored = new ServerSettings();
@@ -231,11 +232,44 @@ class SocialBrowserIntegrationTest extends SocialIntegrationSupport {
 		CONNECT.answer("/social/redeem", 200, profile("apple", "pw-ada", "ada@example.org"));
 		String state = start("apple");
 
-		assertThat(callback("grant", "grant-1", "state", state)).endsWith("error=ssoAccountNotLinked" + ISS);
+		// Without a password the account cannot take the link from the sign-in (HP-71).
+		assertThat(callback("grant", "grant-1", "state", state))
+				.endsWith("error=ssoAccountNotLinked&linkBlocked=confirmationUnavailable&linkProvider=apple" + ISS);
 		assertThat(mongo.find(Query.query(Criteria.where("action").is(AuditAction.SOCIAL_REFUSED)), AuditLog.class))
 				.singleElement()
 				.satisfies(entry -> assertThat(entry.getMetadata()).containsEntry("reason", "ssoAccountNotLinked")
 						.containsEntry("provider", "apple"));
+	}
+
+	@Test
+	void anAddressOfAnAccountWithAPasswordComesBackWithAPledge() throws Exception {
+		User ada = user("ada");
+		mongo.updateFirst(Query.query(Criteria.where("_id").is(ada.getId())),
+				Update.update("passwordHash", "{bcrypt}not-checked-here"), User.class);
+		CONNECT.answer("/social/redeem", 200, profile("apple", "pw-ada", "ada@example.org"));
+		String state = start("apple");
+
+		String target = callback("grant", "grant-1", "state", state);
+
+		assertThat(target).startsWith("hinata://auth-callback?error=ssoAccountNotLinked&linkPledge=")
+				.endsWith("&linkProvider=apple" + ISS);
+		// Bound to the app that started the sign-in: only its verifier takes the pledge back.
+		assertThat(mongo.getCollection("social_link_pledges").find().first().getString("challenge"))
+				.isEqualTo(CHALLENGE);
+	}
+
+	@Test
+	void onTheWebAPledgeGoesToTheCallbackOfTheSignInThatStartedIt() throws Exception {
+		User ada = user("ada");
+		mongo.updateFirst(Query.query(Criteria.where("_id").is(ada.getId())),
+				Update.update("passwordHash", "{bcrypt}not-checked-here"), User.class);
+		CONNECT.answer("/social/redeem", 200, profile("apple", "pw-ada", "ada@example.org"));
+		String state = start("apple", "return", WEB);
+
+		String target = callback("grant", "grant-1", "state", state);
+
+		assertThat(target).startsWith(WEB + "/auth-callback?error=ssoAccountNotLinked&linkPledge=")
+				.endsWith("&linkProvider=apple" + ISS);
 	}
 
 	@Test
