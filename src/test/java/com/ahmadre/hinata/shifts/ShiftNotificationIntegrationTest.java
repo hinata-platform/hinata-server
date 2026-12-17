@@ -138,7 +138,7 @@ class ShiftNotificationIntegrationTest {
 		assertThat(count(lead, null)).isZero();
 		Notification bell = one(bob, Notification.Type.SHIFT_ASSIGNED);
 		assertThat(bell.getBody()).contains("Aufbau").contains("Sommerfest");
-		assertThat(bell.getLink()).isEqualTo("/shifts/events/" + shift.getEventId());
+		assertThat(bell.getLink()).isEqualTo("/shifts/events/" + shift.getEventId() + "?shift=" + shift.getId());
 	}
 
 	@Test
@@ -307,7 +307,8 @@ class ShiftNotificationIntegrationTest {
 		assertThat(job.run(t.plus(Duration.ofHours(1)))).isZero(); // the next window covers the start too
 		assertThat(count(ann, Notification.Type.SHIFT_REMINDER)).isEqualTo(1);
 		assertThat(count(bob, Notification.Type.SHIFT_REMINDER)).isEqualTo(1);
-		assertThat(one(ann, Notification.Type.SHIFT_REMINDER).getLink()).isEqualTo("/shifts/events/" + shift.getEventId());
+		assertThat(one(ann, Notification.Type.SHIFT_REMINDER).getLink())
+				.isEqualTo("/shifts/events/" + shift.getEventId() + "?shift=" + shift.getId());
 	}
 
 	@Test
