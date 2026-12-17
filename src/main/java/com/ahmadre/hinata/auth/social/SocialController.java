@@ -354,17 +354,20 @@ public class SocialController {
 	/**
 	 * Back into the app that started [flow]: its web origin or its deep link, with [pathAndQuery]
 	 * after a success or [error] otherwise, and always {@code iss}, this server's origin. Without a
-	 * flow to ask, the native app's deep link.
+	 * flow to ask, the native app's deep link. A refusal that offers a link goes to the web app's
+	 * callback too, where the sign-in it started takes the pledge with its verifier.
 	 */
 	private void back(HttpServletResponse response, SocialFlow flow, String pathAndQuery, String error,
 			String errorExtra) throws IOException {
 		String origin = flow == null ? null : flow.getReturnOrigin();
 		boolean link = flow != null && flow.isLink();
+		boolean pledged = errorExtra.startsWith("&linkPledge=");
 		String target;
 		if (error != null) {
 			String query = "?error=" + encode(error) + (link ? "&link=1" : "") + errorExtra;
 			target = origin != null
-					? origin + (link ? "/auth-callback" + query : "/login?ssoError=" + encode(error) + errorExtra)
+					? origin + (link || pledged ? "/auth-callback" + query
+							: "/login?ssoError=" + encode(error) + errorExtra)
 					: properties.getApp().getCallbackScheme() + "://auth-callback" + query;
 		} else {
 			target = origin != null ? origin + "/" + pathAndQuery

@@ -259,6 +259,20 @@ class SocialBrowserIntegrationTest extends SocialIntegrationSupport {
 	}
 
 	@Test
+	void onTheWebAPledgeGoesToTheCallbackOfTheSignInThatStartedIt() throws Exception {
+		User ada = user("ada");
+		mongo.updateFirst(Query.query(Criteria.where("_id").is(ada.getId())),
+				Update.update("passwordHash", "{bcrypt}not-checked-here"), User.class);
+		CONNECT.answer("/social/redeem", 200, profile("apple", "pw-ada", "ada@example.org"));
+		String state = start("apple", "return", WEB);
+
+		String target = callback("grant", "grant-1", "state", state);
+
+		assertThat(target).startsWith(WEB + "/auth-callback?error=ssoAccountNotLinked&linkPledge=")
+				.endsWith("&linkProvider=apple" + ISS);
+	}
+
+	@Test
 	void withTwoFactorTheCodeOpensTheSecondStep() throws Exception {
 		User ada = user("ada");
 		mongo.updateFirst(Query.query(Criteria.where("_id").is(ada.getId())), new Update()

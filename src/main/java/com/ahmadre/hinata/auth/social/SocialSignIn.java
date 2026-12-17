@@ -103,7 +103,12 @@ public class SocialSignIn {
 		if (!SsoHandoffService.isChallenge(linkChallenge)) {
 			return refused;
 		}
-		return new SocialLinkOffered(account, pledges.issue(account.getId(), profile, linkChallenge), null);
+		try {
+			return new SocialLinkOffered(account, pledges.issue(account.getId(), profile, linkChallenge), null);
+		} catch (RuntimeException failed) {
+			// No pledge holds the grant then; the refusal stands as it came, and the grant goes.
+			return refused;
+		}
 	}
 
 	/**

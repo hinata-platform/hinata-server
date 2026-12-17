@@ -35,6 +35,8 @@ import java.util.Optional;
 @Service
 public class SocialLinkService {
 
+	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(SocialLinkService.class);
+
 	private final UserRepository users;
 	private final SocialAccounts accounts;
 	private final SocialVerification verification;
@@ -163,10 +165,16 @@ public class SocialLinkService {
 					.log();
 			return PledgeOutcome.refused(provider, refusal);
 		}
-		appleTokens.keep(user.getId(), profile);
-		audit.event(AuditAction.SOCIAL_LINKED).actor(user).meta("provider", provider).meta("via", "signIn").log();
-		notifications.notifySecurityAlert(user, words.of(user, "notify.security.socialLinked.title"),
-				words.of(user, "notify.security.socialLinked.body", providerName(provider)));
+		// Linked: what follows must not report it otherwise.
+		try {
+			appleTokens.keep(user.getId(), profile);
+			audit.event(AuditAction.SOCIAL_LINKED).actor(user).meta("provider", provider).meta("via", "signIn")
+					.log();
+			notifications.notifySecurityAlert(user, words.of(user, "notify.security.socialLinked.title"),
+					words.of(user, "notify.security.socialLinked.body", providerName(provider)));
+		} catch (RuntimeException failed) {
+			log.warn("After linking from the sign-in: {}", failed.getClass().getSimpleName());
+		}
 		return PledgeOutcome.linked(provider);
 	}
 
