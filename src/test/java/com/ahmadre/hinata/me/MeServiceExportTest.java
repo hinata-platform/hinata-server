@@ -40,7 +40,8 @@ class MeServiceExportTest {
 				mock(HinataProperties.class), teams, projects, mock(NotificationService.class),
 				mock(GatewayService.class), mock(AuditService.class), mock(TokenService.class),
 				mock(PasswordResetService.class), UserWordsFixture.real(), mock(NotificationDays.class),
-				List.of(), mock(AccountConfirmation.class), mock(ConfirmationAttempts.class));
+				List.of(), mock(AccountConfirmation.class), mock(ConfirmationAttempts.class),
+				mock(org.springframework.data.mongodb.core.MongoTemplate.class));
 		TintPreferences tint = new TintPreferences();
 		tint.setStyle(TintPreferences.TintStyle.TINTED);
 		tint.setHue(200);

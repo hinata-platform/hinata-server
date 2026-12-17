@@ -75,7 +75,7 @@ public class AccountConfirmation {
 			throw ApiException.refusal(HttpStatus.BAD_REQUEST, step.required,
 					Map.of("methods", method));
 		}
-		attempts.assertNotBlocked(ConfirmationAttempts.Scope.ACCOUNT, user.getId());
+		attempts.assertNotBlocked(scope(user), user.getId());
 	}
 
 	/**
@@ -83,7 +83,7 @@ public class AccountConfirmation {
 	 * confirms is spent. Call {@link #requireOffered} first.
 	 */
 	public boolean verify(User user, Confirmation confirmation) {
-		return attempts.check(ConfirmationAttempts.Scope.ACCOUNT, user.getId(), () -> user.hasPassword()
+		return attempts.check(scope(user), user.getId(), () -> user.hasPassword()
 				? !isBlank(confirmation.password())
 						&& passwordEncoder.matches(confirmation.password(), user.getPasswordHash())
 				: !isBlank(confirmation.totpCode()) && (totp.verify(user.getTotpSecret(), confirmation.totpCode())
@@ -110,5 +110,10 @@ public class AccountConfirmation {
 
 	private static boolean isBlank(String value) {
 		return value == null || value.isBlank();
+	}
+
+	/** The password and the codes count apart, so one cannot clear the other's wrong answers. */
+	private static ConfirmationAttempts.Scope scope(User user) {
+		return user.hasPassword() ? ConfirmationAttempts.Scope.ACCOUNT : ConfirmationAttempts.Scope.ACCOUNT_CODE;
 	}
 }

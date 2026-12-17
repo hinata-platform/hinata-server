@@ -24,6 +24,9 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.http.HttpStatus;
 
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
@@ -68,6 +71,7 @@ public class MeService {
 	private final List<PersonalDataExport> personalData;
 	private final AccountConfirmation confirmations;
 	private final ConfirmationAttempts confirmationAttempts;
+	private final org.springframework.data.mongodb.core.MongoTemplate mongo;
 
 	/** How long the e-mailed data-export download link stays valid. */
 	private static final long EXPORT_TOKEN_TTL_SECONDS = 72 * 3600L;
@@ -142,7 +146,9 @@ public class MeService {
 		user.setPendingEmail(normalized);
 		user.setEmailChangeTokenHash(passwordEncoder.encode(secret));
 		user.setEmailChangeExpiresAt(Instant.now().plusSeconds(24L * 3600));
-		users.save(user);
+		write(user, new Update().set("pendingEmail", user.getPendingEmail())
+				.set("emailChangeTokenHash", user.getEmailChangeTokenHash())
+				.set("emailChangeExpiresAt", user.getEmailChangeExpiresAt()));
 
 		String confirmUrl = apiBase() + "/api/v1/me/email-change/confirm?token="
 				+ user.getId() + "." + secret;
@@ -281,14 +287,14 @@ public class MeService {
 		requireSecondFactor(user, code);
 		List<String> plain = totp.newRecoveryCodes();
 		user.setRecoveryCodeHashes(recoveryCodes.hashAll(plain));
-		users.save(user);
+		write(user, new Update().set("recoveryCodeHashes", user.getRecoveryCodeHashes()));
 		audit.event(AuditAction.RECOVERY_CODES_REGENERATED).actor(user).log();
 		return plain;
 	}
 
 	/** A code from the authenticator or a recovery code, each try counted towards the lock. */
 	private void requireSecondFactor(User user, String code) {
-		if (!confirmationAttempts.check(ConfirmationAttempts.Scope.ACCOUNT, user.getId(),
+		if (!confirmationAttempts.check(ConfirmationAttempts.Scope.ACCOUNT_CODE, user.getId(),
 				() -> totp.verify(user.getTotpSecret(), code) || recoveryCodes.consume(user, code))) {
 			throw ApiException.badRequest("error.me.twoFactorInvalidCode");
 		}
@@ -302,11 +308,22 @@ public class MeService {
 		user.setTotpPendingSecret(null);
 		user.setTotpEnabledAt(null);
 		user.getRecoveryCodeHashes().clear();
-		users.save(user);
+		write(user, new Update().set("totpEnabled", false).unset("totpSecret").unset("totpPendingSecret")
+				.unset("totpEnabledAt").set("recoveryCodeHashes", user.getRecoveryCodeHashes()));
 		notifications.notifySecurityAlert(user,
 				words.of(user, "notify.security.twoFactorDisabled.title"),
 				words.of(user, "notify.security.twoFactorDisabled.body"));
 		audit.event(AuditAction.TWO_FACTOR_DISABLED).actor(user).log();
+	}
+
+	/**
+	 * Writes only [update] to the account. After a confirmation a full save would put back what a
+	 * parallel request changed meanwhile: a recovery code it spent, or a password it reset.
+	 */
+	private void write(User user, Update update) {
+		user.setUpdatedAt(Instant.now());
+		mongo.updateFirst(Query.query(Criteria.where("_id").is(user.getId())),
+				update.set("updatedAt", user.getUpdatedAt()), User.class);
 	}
 
 	// --- Access overview ------------------------------------------------------

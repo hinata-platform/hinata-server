@@ -321,6 +321,25 @@ class EmailChangeConfirmationIntegrationTest extends SocialIntegrationSupport {
 	}
 
 	@Test
+	void aRightPasswordDoesNotClearWrongCodes() throws Exception {
+		String wrong = "{\"code\":\"000000\"}";
+		User bea = withPassword("bea");
+		withAuthenticator(bea, Instant.now().minus(Duration.ofDays(1)));
+		int budget = guessUntilLocked(() -> mvc.perform(post("/api/v1/me/2fa/disable")
+				.header("Authorization", bearer(bea)).contentType(MediaType.APPLICATION_JSON).content(wrong)), 400);
+
+		User ada = withPassword("ada");
+		withAuthenticator(ada, Instant.now().minus(Duration.ofDays(1)));
+		mvc.perform(post("/api/v1/me/2fa/disable").header("Authorization", bearer(ada))
+				.contentType(MediaType.APPLICATION_JSON).content(wrong)).andExpect(status().isBadRequest());
+		change(bearer(ada), NEW_ADDRESS, password(PASSWORD)).andExpect(status().isAccepted());
+		int left = guessUntilLocked(() -> mvc.perform(post("/api/v1/me/2fa/disable")
+				.header("Authorization", bearer(ada)).contentType(MediaType.APPLICATION_JSON).content(wrong)), 400);
+
+		assertThat(left).isEqualTo(budget - 1);
+	}
+
+	@Test
 	void aRecoveryCodeWithoutItsDashConfirms_once() throws Exception {
 		User ada = user("ada");
 		List<String> codes = withAuthenticator(ada, Instant.now().minus(Duration.ofDays(1)));

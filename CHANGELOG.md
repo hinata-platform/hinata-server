@@ -23,7 +23,9 @@ adheres to [Semantic Versioning](https://semver.org/).
   asked again: confirming a link or an address change, the current password
   when it is changed, the code to turn two-factor off or to renew recovery
   codes, and the code that completes a sign-in. The code at sign-in has its
-  own counter, so guessing inside a session does not lock the sign-in. Past
+  own counter, so guessing inside a session does not lock the sign-in, and
+  codes count apart from the password, so a right password does not clear
+  wrong codes. Past
   the sign-in thresholds these answer 429 `error.auth.tooManyAttempts` until
   the lockout ends; tries during a lockout do not extend it. A sign-in
   challenge issued before the password changed no longer completes, and a

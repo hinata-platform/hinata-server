@@ -37,10 +37,16 @@ public class ConfirmationAttempts {
 	/** Which door a try was made at; each has its own counter and its own lock. */
 	public enum Scope {
 		/**
-		 * From a session: a link to Apple or Google, an address change, the current password,
-		 * turning two-factor off or renewing its recovery codes. Keyed by the bare id, as before.
+		 * The password, asked again from a session: to link Apple or Google, to change the address
+		 * or the password itself. Keyed by the bare id, as before.
 		 */
 		ACCOUNT(""),
+		/**
+		 * A code from the authenticator or a recovery code, asked from a session: to link or change
+		 * the address without a password, to turn two-factor off or to renew its recovery codes.
+		 * Apart from the password, so a right password cannot clear wrong codes.
+		 */
+		ACCOUNT_CODE("code:"),
 		/** The code that completes a sign-in after the password. */
 		SIGN_IN("signin:"),
 		/** The code a password reset asks for when the account has two-factor on. */
@@ -106,20 +112,33 @@ public class ConfirmationAttempts {
 				new Update().set("failures", 0).unset("blockedUntil"), LinkAttempt.class);
 		LinkAttempt attempt;
 		try {
-			// Counts only while not locked: a try at a locked door must not extend the lock.
-			attempt = mongo.findAndModify(
-					Query.query(Criteria.where("_id").is(key).and("blockedUntil").not().gt(now)),
-					new Update().inc("failures", 1).set("updatedAt", now),
-					FindAndModifyOptions.options().upsert(true).returnNew(true), LinkAttempt.class);
+			attempt = count(key, now);
 		}
-		catch (DuplicateKeyException locked) {
-			// The document is there but did not match: it is locked.
-			throw tooMany();
+		catch (DuplicateKeyException exists) {
+			// Either the door is locked, or a parallel first try created the counter just now.
+			LinkAttempt current = mongo.findById(key, LinkAttempt.class);
+			if (current == null || blocked(current, now)) {
+				throw tooMany();
+			}
+			try {
+				attempt = count(key, now);
+			}
+			catch (DuplicateKeyException locked) {
+				throw tooMany();
+			}
 		}
 		if (attempt != null && attempt.getFailures() > policy.maxLoginAttempts()) {
 			lock(key, now);
 			throw tooMany();
 		}
+	}
+
+	/** Counts only while not locked: a try at a locked door must not extend the lock. */
+	private LinkAttempt count(String key, Instant now) {
+		return mongo.findAndModify(
+				Query.query(Criteria.where("_id").is(key).and("blockedUntil").not().gt(now)),
+				new Update().inc("failures", 1).set("updatedAt", now),
+				FindAndModifyOptions.options().upsert(true).returnNew(true), LinkAttempt.class);
 	}
 
 	private void failed(String key) {
