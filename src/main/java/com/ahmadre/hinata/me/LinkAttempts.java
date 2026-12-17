@@ -19,7 +19,8 @@ import java.time.Duration;
 import java.time.Instant;
 
 /**
- * Failed confirmations of a link to Apple or Google, per account. Kept apart from failed sign-ins:
+ * Failed confirmations per account ({@link AccountConfirmation}): of a link to Apple or Google, or
+ * of an address change. Kept apart from failed sign-ins:
  * nothing a sign-in names can reach this counter, so nobody locks a person's linking from outside,
  * and a lock here locks no one out of signing in. The thresholds are the sign-in ones.
  */

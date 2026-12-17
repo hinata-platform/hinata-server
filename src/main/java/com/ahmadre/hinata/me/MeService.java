@@ -22,6 +22,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
+import org.springframework.http.HttpStatus;
 
 import java.security.SecureRandom;
 import java.time.Instant;
@@ -65,6 +66,7 @@ public class MeService {
 	private final com.ahmadre.hinata.notification.NotificationDays notificationDays;
 	/** The modules holding personal data of their own; see {@link PersonalDataExport}. */
 	private final List<PersonalDataExport> personalData;
+	private final AccountConfirmation confirmations;
 
 	/** How long the e-mailed data-export download link stays valid. */
 	private static final long EXPORT_TOKEN_TTL_SECONDS = 72 * 3600L;
@@ -110,9 +112,20 @@ public class MeService {
 
 	// --- Email change (double opt-in) ----------------------------------------
 
-	public void requestEmailChange(User user, String newEmail) {
+	/**
+	 * Starts moving the account's address to [newEmail], confirmed with what the account already has
+	 * (HP-69): a session alone must not move the address a password reset goes to. Confirmed before
+	 * anything about [newEmail] is said, so a session cannot probe which addresses are taken.
+	 */
+	public void requestEmailChange(User user, String newEmail, AccountConfirmation.Confirmation confirmation) {
 		if (user.isSso()) {
 			throw ApiException.badRequest("error.me.emailManagedByProvider");
+		}
+		confirmations.requireOffered(user, confirmation, AccountConfirmation.Step.EMAIL_CHANGE);
+		if (!confirmations.verify(user, confirmation)) {
+			audit.event(AuditAction.EMAIL_CHANGE_REFUSED).actor(user)
+					.meta("reason", "confirmationFailed").log();
+			throw ApiException.refusal(HttpStatus.FORBIDDEN, "error.me.confirmationFailed");
 		}
 		String normalized = newEmail.trim().toLowerCase(Locale.ROOT);
 		if (normalized.equalsIgnoreCase(user.getEmail())) {

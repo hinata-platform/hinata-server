@@ -7,6 +7,13 @@ adheres to [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Changed
+- **Breaking:** `POST /api/v1/me/email-change` asks for the account's
+  password, or, for an account without one, a code from an authenticator set
+  up before the current session (`password` or `totpCode` in the body), as
+  linking Apple or Google does. Without it the server answers 400
+  `error.me.confirmationRequired` and names the method; an account with
+  neither gets 409 `error.me.confirmationUnavailable`. Apps before this
+  change show the error instead of starting the change
 - While administrator approval is on for the instance (`requireAdminApproval`),
   every first sign-in through OpenID Connect, OAuth2, SAML or LDAP waits for an
   administrator too, also when the provider lets its people in or the address
