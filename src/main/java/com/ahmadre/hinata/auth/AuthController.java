@@ -110,7 +110,10 @@ public class AuthController {
 		}
 	}
 
-	@Operation(summary = "Login with email/username + password", description = "Returns a JWT access token and refresh token pair.")
+	@Operation(summary = "Login with email/username + password", description = "Returns a JWT access token and "
+			+ "refresh token pair. With linkPledge and linkVerifier from a refused Apple or Google sign-in, a "
+			+ "complete sign-in with the account's own password links that provider: linkedProvider names it, "
+			+ "or linkRefused says why nothing was linked. With 2FA the pledge goes with the second step.")
 	@ApiResponse(responseCode = "200", description = "Authenticated")
 	@ApiResponse(responseCode = "401", description = "Bad credentials or account locked")
 	@SecurityRequirements
@@ -127,7 +130,9 @@ public class AuthController {
 				request.linkPledge(), request.linkVerifier());
 	}
 
-	@Operation(summary = "Complete a 2FA login challenge with a TOTP / recovery code")
+	@Operation(summary = "Complete a 2FA login challenge with a TOTP / recovery code", description = "Takes "
+			+ "linkPledge and linkVerifier as /login does; they link only when the first step was the account's "
+			+ "own password.")
 	@SecurityRequirements
 	@PostMapping("/2fa")
 	public LoginResponse twoFactor(@RequestBody @jakarta.validation.Valid TwoFactorRequest request,

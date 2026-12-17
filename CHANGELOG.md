@@ -10,15 +10,23 @@ adheres to [Semantic Versioning](https://semver.org/).
 - Linking Apple or Google from the sign-in: a sign-in with Apple or Google
   whose address belongs to an account it is not linked to now answers 403
   `ssoAccountNotLinked` with `details.linkPledge`, a single-use code that
-  counts for ten minutes. `POST /api/v1/auth/login` and `POST
-  /api/v1/auth/2fa` take it as `linkPledge`; once the sign-in is complete,
-  second step included, the provider is linked to that account only, and the
-  answer says `linkedProvider`, or `linkRefused` (`expired`, `notOffered`,
-  `linkedElsewhere`, `alreadyLinked`, `linkNotAllowed`) when nothing was.
-  The browser path returns `linkPledge` and `linkProvider` with the error.
-  SSO accounts and accounts without a password get no pledge; `details.link`
-  (browser: `linkBlocked`) names why. Nothing is ever linked by the address
-  alone.
+  counts for ten minutes. It is bound to the app that started the sign-in:
+  the native endpoint hands one out only with `linkChallenge` (an S256
+  challenge), and `POST /api/v1/auth/login` and `POST /api/v1/auth/2fa` take
+  it back as `linkPledge` only together with the matching `linkVerifier`.
+  Once the sign-in with the account's own password is complete, second step
+  included, the provider is linked to that account only, and the answer says
+  `linkedProvider`, or `linkRefused` (`expired`, `notOffered`,
+  `linkedElsewhere`, `alreadyLinked`, `linkNotAllowed`, `failed`) when nothing
+  was. A sign-in through the directory, or a second step after Apple or
+  Google, links nothing. The browser path sends the pledge back to the
+  sign-in that started it with `linkPledge` and `linkProvider`. Accounts a
+  directory decides about (made by OIDC, SAML or LDAP, or bound to it by
+  their address), accounts without a password and servers with local sign-in
+  off get no pledge; `details.link` (browser: `linkBlocked`) names why.
+  Nothing is ever linked by the address alone.
+- Apple addresses count as confirmed only where Apple says so
+  (`email_verified`), as Google's already did.
 
 ### Changed
 - **Breaking:** `POST /api/v1/me/email-change` asks for the account's
