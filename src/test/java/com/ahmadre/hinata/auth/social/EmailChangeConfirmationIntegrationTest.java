@@ -267,23 +267,18 @@ class EmailChangeConfirmationIntegrationTest extends SocialIntegrationSupport {
 	}
 
 	@Test
-	void guessingTheCodeAtSignInCountsTooAndOldChallengesEnd() throws Exception {
+	void guessingTheCodeAtSignInLocksOnlyTheSignIn_andOldChallengesEnd() throws Exception {
 		User ada = withPassword("ada");
 		withAuthenticator(ada, Instant.now().minus(Duration.ofDays(1)));
 		String challenge = tokens.issueMfaChallenge(ada);
 		String body = "{\"mfaToken\":\"" + challenge + "\",\"code\":\"000000\"}";
 
-		int refused = 0;
-		while (refused < 20) {
-			int status = mvc.perform(post("/api/v1/auth/2fa").contentType(MediaType.APPLICATION_JSON).content(body))
-					.andReturn().getResponse().getStatus();
-			if (status == 429) {
-				break;
-			}
-			assertThat(status).isEqualTo(401);
-			refused++;
-		}
+		int refused = guessUntilLocked(() -> mvc.perform(post("/api/v1/auth/2fa")
+				.contentType(MediaType.APPLICATION_JSON).content(body)), 401);
 		assertThat(refused).isBetween(1, 19);
+		assertThat(audits(AuditAction.LOGIN_BLOCKED)).isNotEmpty();
+		// The session's own confirmations are another door.
+		change(bearer(ada), NEW_ADDRESS, password(PASSWORD)).andExpect(status().isAccepted());
 
 		// A challenge from before the password changed does not complete.
 		mongo.getCollection("social_link_attempts").deleteMany(new Document());
@@ -294,6 +289,76 @@ class EmailChangeConfirmationIntegrationTest extends SocialIntegrationSupport {
 				.andExpect(status().isUnauthorized())
 				.andExpect(jsonPath("$.details.code").doesNotExist());
 		assertThat(mongo.getCollection("social_link_attempts").countDocuments()).isZero();
+	}
+
+	@Test
+	void triesWhileLockedDoNotExtendTheLock_andItEndsOnTime() throws Exception {
+		User ada = withPassword("ada");
+		guessUntilLocked(() -> change(bearer(ada), NEW_ADDRESS, password("wrong")), 403);
+		for (int i = 0; i < 10; i++) {
+			change(bearer(ada), NEW_ADDRESS, password("wrong")).andExpect(status().isTooManyRequests());
+		}
+
+		mongo.getCollection("social_link_attempts").updateMany(new Document(),
+				new Document("$set", new Document("blockedUntil", java.util.Date.from(Instant.now().minusSeconds(1)))));
+
+		change(bearer(ada), NEW_ADDRESS, password(PASSWORD)).andExpect(status().isAccepted());
+	}
+
+	@Test
+	void guessingTheCodeToTurnTwoFactorOffIsCounted() throws Exception {
+		User ada = user("ada");
+		List<String> codes = withAuthenticator(ada, Instant.now().minus(Duration.ofDays(1)));
+		String wrong = "{\"code\":\"000000\"}";
+
+		int refused = guessUntilLocked(() -> mvc.perform(post("/api/v1/me/2fa/disable")
+				.header("Authorization", bearer(ada)).contentType(MediaType.APPLICATION_JSON).content(wrong)), 400);
+		assertThat(refused).isBetween(1, 19);
+		mvc.perform(post("/api/v1/me/2fa/recovery-codes/regenerate").header("Authorization", bearer(ada))
+				.contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"" + codes.getFirst() + "\"}"))
+				.andExpect(status().isTooManyRequests());
+		assertThat(reloaded(ada).getRecoveryCodeHashes()).hasSize(codes.size());
+	}
+
+	@Test
+	void aRecoveryCodeWithoutItsDashConfirms_once() throws Exception {
+		User ada = user("ada");
+		List<String> codes = withAuthenticator(ada, Instant.now().minus(Duration.ofDays(1)));
+		String typed = codes.getFirst().replace("-", "").toLowerCase(java.util.Locale.ROOT);
+		String since = bearerSince(ada, Instant.now().minus(Duration.ofHours(1)));
+
+		change(since, NEW_ADDRESS, "\"totpCode\":\"" + typed + "\"").andExpect(status().isAccepted());
+		assertThat(reloaded(ada).getRecoveryCodeHashes()).hasSize(codes.size() - 1);
+		change(since, "other@example.org", "\"totpCode\":\"" + typed + "\"").andExpect(status().isForbidden());
+	}
+
+	@Test
+	void changingThePasswordEndsAWaitingSignIn() throws Exception {
+		User ada = withPassword("ada");
+		mvc.perform(post("/api/v1/auth/password").header("Authorization", bearer(ada))
+				.contentType(MediaType.APPLICATION_JSON)
+				.content("{\"currentPassword\":\"" + PASSWORD + "\",\"newPassword\":\"another long password 42\"}"))
+				.andExpect(status().is2xxSuccessful());
+
+		assertThat(reloaded(ada).getPasswordChangedAt()).isNotNull();
+	}
+
+	private interface Request {
+		ResultActions send() throws Exception;
+	}
+
+	/** Sends [request] until it is refused with 429; returns how many [expected] refusals came first. */
+	private static int guessUntilLocked(Request request, int expected) throws Exception {
+		int refused = 0;
+		while (refused < 20) {
+			int status = request.send().andReturn().getResponse().getStatus();
+			if (status == 429) {
+				return refused;
+			}
+			assertThat(status).isEqualTo(expected);
+			refused++;
+		}
+		return refused;
 	}
 
 	@Test

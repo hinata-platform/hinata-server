@@ -157,15 +157,22 @@ public class AuthService {
 			throw refusal.get().refuse(user);
 		}
 		// Per account, not only per address: the challenge can be asked for again and again.
-		confirmationAttempts.begin(user.getId());
-		boolean ok = totp.verify(user.getTotpSecret(), code)
-				|| recoveryCodes.consume(user, code);
+		boolean ok;
+		try {
+			ok = confirmationAttempts.check(com.ahmadre.hinata.me.ConfirmationAttempts.Scope.SIGN_IN, user.getId(),
+					() -> totp.verify(user.getTotpSecret(), code) || recoveryCodes.consume(user, code));
+		}
+		catch (ApiException blocked) {
+			if (blocked.getStatus() == org.springframework.http.HttpStatus.TOO_MANY_REQUESTS) {
+				audit.event(AuditAction.LOGIN_BLOCKED).actor(user).ip(ip).userAgent(userAgent)
+						.meta("step", "twoFactor").log();
+			}
+			throw blocked;
+		}
 		if (!ok) {
-			confirmationAttempts.failed(user.getId());
 			audit.event(AuditAction.MFA_FAILURE).actor(user).ip(ip).userAgent(userAgent).log();
 			throw ApiException.unauthorized("error.auth.invalidTwoFactorCode");
 		}
-		confirmationAttempts.succeeded(user.getId());
 		LoginResult result = new LoginResult(user, issueWithSession(user, ip, userAgent));
 		audit.event(AuditAction.LOGIN_SUCCESS).actor(user).ip(ip).userAgent(userAgent)
 				.meta("mfa", "totp").log();

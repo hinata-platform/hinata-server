@@ -1,8 +1,11 @@
 package com.ahmadre.hinata.me;
 
 import com.ahmadre.hinata.user.User;
-import com.ahmadre.hinata.user.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -20,7 +23,7 @@ import java.util.Locale;
 public class RecoveryCodeService {
 
 	private final PasswordEncoder passwordEncoder;
-	private final UserRepository users;
+	private final MongoTemplate mongo;
 
 	/** Hashes a freshly generated set for storage on the user document. */
 	public List<String> hashAll(List<String> plainCodes) {
@@ -32,23 +35,27 @@ public class RecoveryCodeService {
 	}
 
 	/**
-	 * If {@code input} matches an unused recovery code, removes it (single-use)
-	 * and persists the user, returning true. Otherwise returns false.
+	 * If {@code input} matches an unused recovery code, spends it and returns true. The code is
+	 * pulled from the stored set in one step, so two requests cannot both spend it, and nothing
+	 * else on the user document is written. Spaces, dashes and case do not matter.
 	 */
 	public boolean consume(User user, String input) {
 		if (input == null || user.getRecoveryCodeHashes() == null) return false;
 		String candidate = normalize(input);
-		for (String hash : user.getRecoveryCodeHashes()) {
+		for (String hash : List.copyOf(user.getRecoveryCodeHashes())) {
 			if (passwordEncoder.matches(candidate, hash)) {
 				user.getRecoveryCodeHashes().remove(hash);
-				users.save(user);
-				return true;
+				return mongo.updateFirst(
+						Query.query(Criteria.where("_id").is(user.getId()).and("recoveryCodeHashes").is(hash)),
+						new Update().pull("recoveryCodeHashes", hash), User.class).getModifiedCount() == 1;
 			}
 		}
 		return false;
 	}
 
+	/** Upper case without spaces; a ten-character code gets its dash back, as it was stored. */
 	private String normalize(String code) {
-		return code.trim().toUpperCase(Locale.ROOT).replaceAll("\\s", "");
+		String plain = code.toUpperCase(Locale.ROOT).replaceAll("[\\s\\-\u2010-\u2015\u2212]", "");
+		return plain.length() == 10 ? plain.substring(0, 5) + "-" + plain.substring(5) : plain;
 	}
 }

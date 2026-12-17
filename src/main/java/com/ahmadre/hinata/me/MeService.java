@@ -288,12 +288,10 @@ public class MeService {
 
 	/** A code from the authenticator or a recovery code, each try counted towards the lock. */
 	private void requireSecondFactor(User user, String code) {
-		confirmationAttempts.begin(user.getId());
-		if (!totp.verify(user.getTotpSecret(), code) && !recoveryCodes.consume(user, code)) {
-			confirmationAttempts.failed(user.getId());
+		if (!confirmationAttempts.check(ConfirmationAttempts.Scope.ACCOUNT, user.getId(),
+				() -> totp.verify(user.getTotpSecret(), code) || recoveryCodes.consume(user, code))) {
 			throw ApiException.badRequest("error.me.twoFactorInvalidCode");
 		}
-		confirmationAttempts.succeeded(user.getId());
 	}
 
 	public void disableTotp(User user, String code) {

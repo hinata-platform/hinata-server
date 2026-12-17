@@ -19,13 +19,17 @@ adheres to [Semantic Versioning](https://semver.org/).
   before this change show the error instead of starting the change. Changes
   requested before the update can still be confirmed from their mail for 24
   hours
-- One lock per account counts wrong answers wherever something the account
-  has is asked again: confirming a link or an address change, the current
-  password when it is changed, the code to turn two-factor off or to renew
-  recovery codes, and the code that completes a sign-in. Past the sign-in
-  thresholds these answer 429 `error.auth.tooManyAttempts` until the lockout
-  ends. A sign-in challenge issued before the password changed no longer
-  completes, and a person suspended in between is refused at the code
+- Wrong answers are counted per account wherever something the account has is
+  asked again: confirming a link or an address change, the current password
+  when it is changed, the code to turn two-factor off or to renew recovery
+  codes, and the code that completes a sign-in. The code at sign-in has its
+  own counter, so guessing inside a session does not lock the sign-in. Past
+  the sign-in thresholds these answer 429 `error.auth.tooManyAttempts` until
+  the lockout ends; tries during a lockout do not extend it. A sign-in
+  challenge issued before the password changed no longer completes, and a
+  person suspended in between is refused at the code
+- Recovery codes are accepted with or without their dash, and a code is spent
+  in one step, so two requests cannot both use it
 - Administrators change their own address in their account, not in the user
   administration (400 `error.user.cannotChangeOwnEmailHere`)
 - While administrator approval is on for the instance (`requireAdminApproval`),

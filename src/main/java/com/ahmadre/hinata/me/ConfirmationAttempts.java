@@ -4,6 +4,7 @@ import com.ahmadre.hinata.auth.SecurityPolicy;
 import com.ahmadre.hinata.common.ApiException;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
@@ -17,22 +18,44 @@ import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.function.BooleanSupplier;
 
 /**
- * Wrong answers per account where something the account already has is checked again: the
- * confirmation of a link to Apple or Google or of an address change ({@link AccountConfirmation}),
- * the current password when it is changed, a code to turn two-factor off or to renew its recovery
- * codes, and the code that completes a sign-in. One counter for all of them, so guessing at one
- * door does not reset another. Kept apart from failed sign-ins by name: nothing a sign-in form
- * names reaches this counter, so nobody locks a person out from outside. The thresholds are the
- * sign-in ones.
+ * Wrong answers per account where something the account already has is checked again. Each
+ * {@link Scope} counts on its own, so guessing behind one door locks only that door: a holder of
+ * the mailbox who guesses reset codes does not lock the owner's sign-in, and a session that
+ * guesses the password does not lock the sign-in either. Kept apart from failed sign-ins by name:
+ * nothing a sign-in form names reaches these counters. The thresholds are the sign-in ones.
  *
- * <p>A try is counted before it is checked ({@link #begin}), so parallel requests cannot try more
- * than the threshold allows; {@link #succeeded} clears the count, {@link #failed} locks once it is
- * reached.
+ * <p>A try is counted before it is checked, so parallel requests cannot try more than the
+ * threshold allows. While a scope is locked nothing is counted, so the lock ends when its time is
+ * up and the next try starts from zero.
  */
 @Component
 public class ConfirmationAttempts {
+
+	/** Which door a try was made at; each has its own counter and its own lock. */
+	public enum Scope {
+		/**
+		 * From a session: a link to Apple or Google, an address change, the current password,
+		 * turning two-factor off or renewing its recovery codes. Keyed by the bare id, as before.
+		 */
+		ACCOUNT(""),
+		/** The code that completes a sign-in after the password. */
+		SIGN_IN("signin:"),
+		/** The code a password reset asks for when the account has two-factor on. */
+		RESET("reset:");
+
+		private final String prefix;
+
+		Scope(String prefix) {
+			this.prefix = prefix;
+		}
+
+		String key(String userId) {
+			return prefix + userId;
+		}
+	}
 
 	private final MongoTemplate mongo;
 	private final SecurityPolicy policy;
@@ -42,50 +65,80 @@ public class ConfirmationAttempts {
 		this.policy = policy;
 	}
 
-	/** Refuses with 429 while [userId] is locked, without counting. */
-	public void assertNotBlocked(String userId) {
-		LinkAttempt attempt = mongo.findById(userId, LinkAttempt.class);
+	/** Refuses with 429 while [scope] of [userId] is locked, without counting. */
+	public void assertNotBlocked(Scope scope, String userId) {
+		LinkAttempt attempt = mongo.findById(scope.key(userId), LinkAttempt.class);
 		if (attempt != null && blocked(attempt, Instant.now())) {
 			throw tooMany();
 		}
 	}
 
 	/**
-	 * Counts one try, atomically, before it is checked; refuses with 429 while [userId] is locked or
-	 * once the tries in flight pass the threshold.
+	 * Counts one try, runs [check] and books its answer: a right one clears the count, a wrong one
+	 * locks once the threshold is reached, and a check that throws gives the try back. Refuses
+	 * with 429, without running [check], while the scope is locked or once the tries in flight
+	 * pass the threshold.
 	 */
-	public void begin(String userId) {
+	public boolean check(Scope scope, String userId, BooleanSupplier check) {
+		String key = scope.key(userId);
+		begin(key);
+		boolean ok;
+		try {
+			ok = check.getAsBoolean();
+		}
+		catch (RuntimeException ex) {
+			release(key);
+			throw ex;
+		}
+		if (ok) {
+			mongo.remove(Query.query(Criteria.where("_id").is(key)), LinkAttempt.class);
+		}
+		else {
+			failed(key);
+		}
+		return ok;
+	}
+
+	private void begin(String key) {
 		Instant now = Instant.now();
-		LinkAttempt attempt = mongo.findAndModify(Query.query(Criteria.where("_id").is(userId)),
-				new Update().inc("failures", 1).set("updatedAt", now),
-				FindAndModifyOptions.options().upsert(true).returnNew(true), LinkAttempt.class);
-		if (attempt == null) {
-			return;
+		// A lock whose time is up starts over from zero.
+		mongo.updateFirst(Query.query(Criteria.where("_id").is(key).and("blockedUntil").lte(now)),
+				new Update().set("failures", 0).unset("blockedUntil"), LinkAttempt.class);
+		LinkAttempt attempt;
+		try {
+			// Counts only while not locked: a try at a locked door must not extend the lock.
+			attempt = mongo.findAndModify(
+					Query.query(Criteria.where("_id").is(key).and("blockedUntil").not().gt(now)),
+					new Update().inc("failures", 1).set("updatedAt", now),
+					FindAndModifyOptions.options().upsert(true).returnNew(true), LinkAttempt.class);
 		}
-		if (blocked(attempt, now)) {
+		catch (DuplicateKeyException locked) {
+			// The document is there but did not match: it is locked.
 			throw tooMany();
 		}
-		if (attempt.getFailures() > policy.maxLoginAttempts()) {
-			lock(userId, now);
+		if (attempt != null && attempt.getFailures() > policy.maxLoginAttempts()) {
+			lock(key, now);
 			throw tooMany();
 		}
 	}
 
-	/** The try counted by {@link #begin} was wrong: locks once the threshold is reached. */
-	public void failed(String userId) {
-		LinkAttempt attempt = mongo.findById(userId, LinkAttempt.class);
-		if (attempt != null && attempt.getFailures() >= policy.maxLoginAttempts()) {
-			lock(userId, Instant.now());
+	private void failed(String key) {
+		LinkAttempt attempt = mongo.findById(key, LinkAttempt.class);
+		if (attempt != null && !blocked(attempt, Instant.now())
+				&& attempt.getFailures() >= policy.maxLoginAttempts()) {
+			lock(key, Instant.now());
 		}
 	}
 
-	public void succeeded(String userId) {
-		mongo.remove(Query.query(Criteria.where("_id").is(userId)), LinkAttempt.class);
+	private void release(String key) {
+		mongo.updateFirst(Query.query(Criteria.where("_id").is(key).and("failures").gt(0)),
+				new Update().inc("failures", -1), LinkAttempt.class);
 	}
 
-	private void lock(String userId, Instant now) {
-		mongo.updateFirst(Query.query(Criteria.where("_id").is(userId)),
-				Update.update("blockedUntil", now.plus(Duration.ofMinutes(policy.lockoutMinutes()))).set("failures", 0),
+	private void lock(String key, Instant now) {
+		mongo.updateFirst(Query.query(Criteria.where("_id").is(key)),
+				Update.update("blockedUntil", now.plus(Duration.ofMinutes(policy.lockoutMinutes())))
+						.set("failures", 0).set("updatedAt", now),
 				LinkAttempt.class);
 	}
 
@@ -101,6 +154,7 @@ public class ConfirmationAttempts {
 	@NoArgsConstructor
 	@Document("social_link_attempts")
 	static class LinkAttempt {
+		/** The account's id, prefixed by its {@link Scope}. */
 		@Id
 		private String userId;
 		private int failures;
