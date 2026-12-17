@@ -216,6 +216,7 @@ public class SocialAccounts {
 				.meta("provider", profile.provider())
 				.meta("invitation", "accepted")
 				.log();
+		userService.announceJoined(account);
 		return account;
 	}
 
@@ -251,6 +252,7 @@ public class SocialAccounts {
 				admission.requestApproval(created);
 				throw new SignInRefusedException(SignInRefusal.PENDING_APPROVAL, created);
 			}
+			userService.announceJoined(created);
 			return created;
 		} catch (DuplicateKeyException createdMeanwhile) {
 			// A second arrival of the same first sign-in, or the address or username taken in

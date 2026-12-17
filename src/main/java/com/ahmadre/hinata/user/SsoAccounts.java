@@ -252,6 +252,7 @@ public class SsoAccounts {
 				.meta("email", profile.email())
 				.meta("invitation", "accepted")
 				.log();
+		userService.announceJoined(account);
 		return account;
 	}
 
@@ -302,6 +303,7 @@ public class SsoAccounts {
 				admission.requestApproval(created);
 				throw new SignInRefusedException(SignInRefusal.PENDING_APPROVAL, created);
 			}
+			userService.announceJoined(created);
 			return entered(created);
 		}
 		catch (DuplicateKeyException createdMeanwhile) {
