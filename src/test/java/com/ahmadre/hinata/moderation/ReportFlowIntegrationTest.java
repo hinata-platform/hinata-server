@@ -329,7 +329,7 @@ class ReportFlowIntegrationTest extends RemovalIntegrationSupport {
 		reports.submit(onComment(ReportCategory.HARASSMENT, null, false), moderator);
 
 		assertThat(noticesOf(admin, Notification.Type.MODERATION_ADMIN_ALERT)).singleElement()
-				.satisfies(alert -> assertThat(alert.getLink()).isEqualTo("/admin/users"));
+				.satisfies(alert -> assertThat(alert.getLink()).isEqualTo("/admin?section=moderation"));
 		// Reported by somebody else, it has a moderator to decide it.
 		reports.submit(new ContentReportService.ReportRequest(new TargetRef(ContentKind.ISSUE, issue.getId(), null),
 				ReportCategory.SPAM, null, null, false), reader);

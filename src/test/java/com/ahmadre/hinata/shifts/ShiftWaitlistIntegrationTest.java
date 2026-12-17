@@ -290,7 +290,7 @@ class ShiftWaitlistIntegrationTest {
 
 		assertThat(notices(bob, Notification.Type.SHIFT_PROMOTED)).isEqualTo(1);
 		Notification bell = one(bob, Notification.Type.SHIFT_PROMOTED);
-		assertThat(bell.getLink()).isEqualTo("/shifts/events/" + shift.getEventId());
+		assertThat(bell.getLink()).isEqualTo("/shifts/events/" + shift.getEventId() + "?shift=" + shift.getId());
 		assertThat(bell.getBody()).contains("Aufbau");
 		List<Invocation> pushes = mockingDetails(push).getInvocations().stream()
 				.filter(call -> call.getMethod().getName().equals("sendToUser") && bob.getId().equals(call.getArgument(0)))

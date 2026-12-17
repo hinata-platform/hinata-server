@@ -140,7 +140,7 @@ public class TimeCorrectionService {
 				case APPROVAL -> "/time/approvals";
 				// Accounting answers with a credit note, and the invoices are where it is written.
 				case INVOICE -> "/time/invoices";
-				default -> "/admin?section=timeTracking";
+				default -> CORRECTIONS_LINK;
 			});
 		}
 		audit.event(AuditAction.TIME_CORRECTION_REQUESTED).actor(user)
@@ -203,8 +203,7 @@ public class TimeCorrectionService {
 		Set<String> recipients = approvers.orgAdminIds();
 		recipients.remove(user.getId());
 		if (!recipients.isEmpty()) {
-			notifications.notifyTimeBackfillRequested(recipients, user.getDisplayName(),
-					"/admin?section=timeTracking");
+			notifications.notifyTimeBackfillRequested(recipients, user.getDisplayName(), CORRECTIONS_LINK);
 		}
 		audit.event(AuditAction.TIME_BACKFILL_REQUESTED).actor(user)
 				.target(user.getId(), from + " – " + to)
@@ -417,8 +416,31 @@ public class TimeCorrectionService {
 	private void notifyAnswered(TimeCorrectionRequest request, User answeredBy) {
 		if (request.getUserId() != null) {
 			users.findById(request.getUserId()).ifPresent(owner ->
-					notifications.notifyTimeCorrectionAnswered(owner, answeredBy.getDisplayName(), "/time"));
+					notifications.notifyTimeCorrectionAnswered(owner, answeredBy.getDisplayName(),
+							answeredLink(request)));
 		}
+	}
+
+	/**
+	 * Where the organisation answers a request: its corrections, beside the backfill grants. Org
+	 * admins receive these, and most of them are no platform admins.
+	 */
+	static final String CORRECTIONS_LINK = "/organization?section=corrections";
+
+	/**
+	 * The day the answer is about: the entry on the calendar of the extended module, or the
+	 * period on the base timesheet where that module is off.
+	 */
+	String answeredLink(TimeCorrectionRequest request) {
+		LocalDate day = request.getDate() != null ? request.getDate() : request.getFrom();
+		if (day == null) {
+			return "/time";
+		}
+		if (!policy.advancedEnabled()) {
+			return "/timesheet?date=" + day;
+		}
+		String link = "/time/calendar?date=" + day;
+		return request.getWorkItemId() == null ? link : link + "&entry=" + request.getWorkItemId();
 	}
 
 	/** Inserts once; the unique index turns a second request of the day into a 409. */

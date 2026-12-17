@@ -809,7 +809,16 @@ public class TimesheetApprovalService {
 			return;
 		}
 		users.findById(approval.getUserId()).ifPresent(owner -> notifications
-				.notifyTimesheetDecided(owner, event, periodLabel(approval), "/time/timesheet"));
+				.notifyTimesheetDecided(owner, event, periodLabel(approval), decidedLink(approval)));
+	}
+
+	/** The decided period itself, narrowed to its project, not whatever period is current. */
+	static String decidedLink(TimesheetApproval approval) {
+		if (approval.getPeriodStart() == null) {
+			return "/time/timesheet";
+		}
+		String link = "/time/timesheet?date=" + approval.getPeriodStart();
+		return approval.getProjectId() == null ? link : link + "&project=" + approval.getProjectId();
 	}
 
 	/**

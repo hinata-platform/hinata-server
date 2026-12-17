@@ -139,7 +139,7 @@ public class ModerationAlerts {
 			}
 			return;
 		}
-		notifications.notifyPeople(Notification.Type.MODERATION_ADMIN_ALERT, admins, "/admin/users",
+		notifications.notifyPeople(Notification.Type.MODERATION_ADMIN_ALERT, admins, "/admin?section=moderation",
 				person -> notice(person, key, args), QUIET);
 	}
 

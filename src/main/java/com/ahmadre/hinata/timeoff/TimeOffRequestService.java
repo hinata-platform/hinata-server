@@ -371,7 +371,7 @@ public class TimeOffRequestService {
 		if (routing.decidesItself()) {
 			return decideInternally(saved, person, person, TimeOffRequest.Status.APPROVED, null, true, type);
 		}
-		notifications.notifyTimeOffRequested(audience, person.getDisplayName(), "/absences/inbox");
+		notifications.notifyTimeOffRequested(audience, person.getDisplayName(), inboxLink(saved));
 		notifySubstitute(saved, person);
 		return saved;
 	}
@@ -439,7 +439,7 @@ public class TimeOffRequestService {
 			return decideInternally(saved, person, person, TimeOffRequest.Status.APPROVED, null, true, type);
 		}
 		if (!newcomers.isEmpty()) {
-			notifications.notifyTimeOffRequested(newcomers, person.getDisplayName(), "/absences/inbox");
+			notifications.notifyTimeOffRequested(newcomers, person.getDisplayName(), inboxLink(saved));
 		}
 		if (saved.getSubstituteId() != null && !saved.getSubstituteId().equals(substituteBefore)) {
 			notifySubstitute(saved, person);
@@ -517,7 +517,7 @@ public class TimeOffRequestService {
 		returnDays(saved, person, actor, saved.milliDays());
 		requests.save(saved);
 		notifications.notifyTimeOffCancelled(actor.getId().equals(person.getId()) ? null : person,
-				othersOf(saved, actor), person.getDisplayName(), "/absences/requests");
+				othersOf(saved, actor), person.getDisplayName(), requestLink(saved), inboxLink(saved));
 		return saved;
 	}
 
@@ -612,15 +612,15 @@ public class TimeOffRequestService {
 			}
 		}
 		if (automatic) {
-			notifications.notifyTimeOffAutoApproved(person, "/absences/requests");
+			notifications.notifyTimeOffAutoApproved(person, requestLink(saved));
 			notifySubstitute(saved, person);
 		} else {
-			notifications.notifyTimeOffDecided(person, event(target), "/absences/requests");
+			notifications.notifyTimeOffDecided(person, event(target), requestLink(saved));
 			if (target == TimeOffRequest.Status.APPROVED) {
 				notifySubstitute(saved, person);
 			}
 			notifications.notifyTimeOffDecidedToOthers(fellowDecidersOf(saved, decider), event(target),
-					decider.getDisplayName(), person.getDisplayName(), "/absences/inbox");
+					decider.getDisplayName(), person.getDisplayName(), inboxLink(saved));
 		}
 		return saved;
 	}
@@ -781,7 +781,7 @@ public class TimeOffRequestService {
 		// The deciders learn that the leave got shorter and never why: "shortened because they
 		// were ill" would hand a lead a health fact through a side door (R10, R11).
 		notifications.notifyTimeOffShortened(person, new LinkedHashSet<>(leave.getApproverIds()),
-				person.getDisplayName(), "/absences/requests");
+				person.getDisplayName(), requestLink(leave), inboxLink(leave));
 		return give;
 	}
 
@@ -1016,8 +1016,27 @@ public class TimeOffRequestService {
 		}
 		users.findById(request.getSubstituteId()).ifPresent(stand ->
 				notifications.notifyTimeOffSubstitute(stand, person.getDisplayName(), request.getFrom(),
-						request.getTo(), "/absences/requests"));
+						request.getTo(), TEAM_LINK));
 	}
+
+	/**
+	 * The request itself, opened over the person's own requests. The app fetches it by id, so the
+	 * link holds whatever state the request is in by the time it is tapped.
+	 */
+	static String requestLink(TimeOffRequest request) {
+		return "/time/absences?scope=requests&request=" + request.getId();
+	}
+
+	/** The request itself, opened over the inbox of those who decide it. */
+	static String inboxLink(TimeOffRequest request) {
+		return "/time/absences?scope=inbox&request=" + request.getId();
+	}
+
+	/**
+	 * The team's days away, for a stand-in: the request is not theirs to read, the dates they
+	 * cover are. Without a team calendar the app falls back to their own absences.
+	 */
+	static final String TEAM_LINK = "/time/absences?scope=team";
 
 	private String substitute(User person, String substituteId) {
 		if (substituteId == null || substituteId.isBlank() || substituteId.equals(person.getId())) {
