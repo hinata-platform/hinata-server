@@ -1,5 +1,5 @@
 <p align="center">
-  <img src=".github/assets/hinata_banner.svg" alt="Hinata Server" width="640">
+  <img src=".github/assets/hinata_banner.svg" alt="hinata Server" width="640">
 </p>
 
 <p align="center">
@@ -7,11 +7,11 @@
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue"></a>
 </p>
 
-# Hinata Server
+# hinata Server
 
-Hinata is an open-source project management platform that you run on your own server.
+hinata is an open-source project management platform that you run on your own server.
 This repository is its backend: a Spring Boot application with a REST API, backed by MongoDB.
-People use it through the [Hinata app](https://github.com/hinata-platform/hinata-app)
+People use it through the [hinata app](https://github.com/hinata-platform/hinata-app)
 (Android, iOS, web, macOS, Windows and Linux).
 
 - Documentation for users and admins: [hinata.ahmadre.com](https://hinata.ahmadre.com)
@@ -39,7 +39,7 @@ People use it through the [Hinata app](https://github.com/hinata-platform/hinata
 - **Shift planning.** Events, shifts and who covers them (off by default).
 - **Reports.** Dashboards, Gantt data, weekly summaries and issue exports as PDF, Word, Excel and XML.
 - **E-mail.** Notifications by mail, and IMAP mailboxes that turn incoming mail into issues.
-- **Push notifications** through the Hinata Connect gateway, so you do not need your own Firebase project.
+- **Push notifications** through the hinata Connect gateway, so you do not need your own Firebase project.
 - **Sign-in.** Local accounts, two-step verification (TOTP), SSO with OpenID Connect, OAuth 2.0, SAML 2.0 and LDAP, and sign-in with Apple and Google.
 - **Git integration** with GitHub, GitLab and Bitbucket: branches, commits and pull requests show up on their issues.
 - **MCP server** at `/mcp`, so AI assistants can work with projects and issues as the signed-in user.
