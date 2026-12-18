@@ -156,7 +156,7 @@ public class AuthController {
 		SocialLinkService.PledgeOutcome outcome;
 		try {
 			outcome = password ? socialLinks.redeemPledge(user, pledge, verifier)
-					: new SocialLinkService.PledgeOutcome(null, "linkNotAllowed");
+					: socialLinks.refusePledge(user, pledge, verifier, "linkNotAllowed");
 		} catch (RuntimeException failed) {
 			// The sign-in is complete and its session issued: it stands, and the link is reported
 			// as not made rather than the sign-in as failed.

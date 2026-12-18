@@ -1,5 +1,6 @@
 package com.ahmadre.hinata.me;
 
+import com.ahmadre.hinata.auth.AuthPolicy;
 import com.ahmadre.hinata.common.ApiException;
 import com.ahmadre.hinata.user.User;
 import org.springframework.http.HttpStatus;
@@ -16,7 +17,9 @@ import java.util.Map;
  * account (HP-24) or moving its address (HP-69). Whoever holds only a session, a stolen bearer
  * token, must not get through.
  *
- * <p>The password confirms, when the account has one. Without a password, a code from the
+ * <p>The password confirms, when the account has one and the server still lets people sign in with
+ * a password (HP-78): with local sign-in off, a password left over from before proves nothing the
+ * server would accept at its own door. Without a usable password, a code from the
  * authenticator or a recovery code, but only for an authenticator that was already there when the
  * calling session began: one set up from the stolen session itself proves nothing. An account with
  * neither confirms a step that allows it with a fresh sign-in with Apple or Google it is linked to
@@ -79,10 +82,13 @@ public class AccountConfirmation {
 	private final RefreshSessionRepository sessions;
 	private final ConfirmationAttempts attempts;
 	private final SocialReconfirmation social;
+	private final AuthPolicy authPolicy;
 
 	AccountConfirmation(PasswordEncoder passwordEncoder, TotpService totp, RecoveryCodeService recoveryCodes,
-			RefreshSessionRepository sessions, ConfirmationAttempts attempts, SocialReconfirmation social) {
+			RefreshSessionRepository sessions, ConfirmationAttempts attempts, SocialReconfirmation social,
+			AuthPolicy authPolicy) {
 		this.social = social;
+		this.authPolicy = authPolicy;
 		this.passwordEncoder = passwordEncoder;
 		this.totp = totp;
 		this.recoveryCodes = recoveryCodes;
@@ -117,7 +123,7 @@ public class AccountConfirmation {
 			}
 			throw ApiException.refusal(HttpStatus.BAD_REQUEST, step.required, details);
 		}
-		attempts.assertNotBlocked(scope(user), user.getId());
+		attempts.assertNotBlocked(scope(method), user.getId());
 		return method;
 	}
 
@@ -132,9 +138,9 @@ public class AccountConfirmation {
 			// about the account.
 			boolean confirmed = confirmation.social() != null && confirmation.social().isGiven()
 					&& social.confirms(user, confirmation.social());
-			return attempts.check(scope(user), user.getId(), () -> confirmed);
+			return attempts.check(scope(method), user.getId(), () -> confirmed);
 		}
-		return attempts.check(scope(user), user.getId(), () -> method.equals("password")
+		return attempts.check(scope(method), user.getId(), () -> method.equals("password")
 				? !isBlank(confirmation.password())
 						&& passwordEncoder.matches(confirmation.password(), user.getPasswordHash())
 				: !isBlank(confirmation.totpCode()) && (totp.verify(user.getTotpSecret(), confirmation.totpCode())
@@ -143,13 +149,13 @@ public class AccountConfirmation {
 
 	/**
 	 * What confirms [step] for this account: "password", "totp", "social" or null. The password,
-	 * when there is one, so an authenticator set up from the session cannot stand in for it; a
+	 * when there is one and local sign-in is on, so an authenticator set up from the session cannot stand in for it; a
 	 * fresh sign-in only for an account with no authenticator at all, so it stands in for neither:
 	 * an authenticator set up from the session, or one the session cannot be dated against, still
 	 * leaves the account unable to confirm.
 	 */
 	private String method(User user, Confirmation confirmation, Step step) {
-		if (user.hasPassword()) {
+		if (user.hasPassword() && authPolicy.localAuthEnabled()) {
 			return "password";
 		}
 		if (earlierAuthenticator(user, confirmation)) {
@@ -179,7 +185,7 @@ public class AccountConfirmation {
 	}
 
 	/** The password and the codes count apart, so one cannot clear the other's wrong answers. */
-	private static ConfirmationAttempts.Scope scope(User user) {
-		return user.hasPassword() ? ConfirmationAttempts.Scope.ACCOUNT : ConfirmationAttempts.Scope.ACCOUNT_CODE;
+	private static ConfirmationAttempts.Scope scope(String method) {
+		return method.equals("password") ? ConfirmationAttempts.Scope.ACCOUNT : ConfirmationAttempts.Scope.ACCOUNT_CODE;
 	}
 }

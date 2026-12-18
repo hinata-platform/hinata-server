@@ -228,6 +228,40 @@ class SocialLinkIntegrationTest extends SocialIntegrationSupport {
 		assertThat(reloaded(ada).getRecoveryCodeHashes()).hasSize(codes.size());
 	}
 
+	private void localSignInOff() {
+		ServerSettings stored = settings.get();
+		stored.getApp().setLocalAuthEnabled(false);
+		settings.save(stored);
+	}
+
+	@Test
+	void withLocalSignInOffThePasswordConfirmsNoLink() throws Exception {
+		User ada = withPassword("ada");
+		localSignInOff();
+
+		link(ada, password(PASSWORD)).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.details.code").value("error.social.confirmationUnavailable"));
+		assertThat(CONNECT.requests("/social/verify")).isEmpty();
+		assertThat(reloaded(ada).hasSocialLink("apple")).isFalse();
+	}
+
+	@Test
+	void withLocalSignInOffAnEarlierAuthenticatorConfirmsInsteadOfThePassword() throws Exception {
+		User ada = withPassword("ada");
+		List<String> codes = withAuthenticator(ada, Instant.now().minus(Duration.ofDays(1)));
+		localSignInOff();
+		connectSays("{\"domainVerified\":true,\"socialApple\":true,\"socialGoogle\":true}");
+		CONNECT.answer("/social/verify", 200, APPLE);
+		String since = bearerSince(ada, Instant.now().minus(Duration.ofHours(1)));
+
+		link(ada, since, password(PASSWORD)).andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.details.code").value("error.social.confirmationRequired"))
+				.andExpect(jsonPath("$.details.methods").value("totp"));
+		link(ada, since, "\"totpCode\":\"" + codes.getFirst() + "\"").andExpect(status().isOk());
+
+		assertThat(reloaded(ada).hasSocialLink("apple")).isTrue();
+	}
+
 	@Test
 	void tooManyWrongConfirmationsStopTheGuessing() throws Exception {
 		User ada = withPassword("ada");

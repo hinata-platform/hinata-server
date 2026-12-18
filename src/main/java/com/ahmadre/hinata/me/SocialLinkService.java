@@ -127,6 +127,29 @@ public class SocialLinkService {
 	}
 
 	/**
+	 * Spends the pledge behind [code] for [user] without linking, for a sign-in the account's own
+	 * password did not begin (HP-71, HP-78): recorded and its grant let go as any refused pledge,
+	 * so a later sign-in cannot take it up again.
+	 */
+	public PledgeOutcome refusePledge(User user, String code, String verifier, String refusal) {
+		Optional<SocialLinkPledge> taken = pledges.take(code, verifier, user.getId());
+		if (taken.isEmpty()) {
+			return PledgeOutcome.refused(null, refusal);
+		}
+		SocialProfile profile = taken.get().profile();
+		if (heldBy(user, profile)) {
+			appleTokens.keep(user.getId(), profile);
+		} else {
+			appleTokens.discard(profile);
+		}
+		audit.event(AuditAction.SOCIAL_REFUSED).actor(user)
+				.meta("provider", profile.provider())
+				.meta("reason", "pledge." + refusal)
+				.log();
+		return PledgeOutcome.refused(profile.provider(), refusal);
+	}
+
+	/**
 	 * Redeems the pledge behind [code] for [user], who has just signed in with the account's own
 	 * factors, the second step included (HP-71), on the app holding [verifier], the verifier behind
 	 * the challenge the refused sign-in started with. The pledge is spent whatever comes of it; it

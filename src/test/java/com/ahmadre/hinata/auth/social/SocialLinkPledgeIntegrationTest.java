@@ -394,6 +394,13 @@ class SocialLinkPledgeIntegrationTest extends SocialIntegrationSupport {
 				.andExpect(jsonPath("$.linkedProvider").doesNotExist())
 				.andExpect(jsonPath("$.linkRefused").value("linkNotAllowed"));
 		assertThat(reloaded(ada).hasSocialLink("apple")).isFalse();
+		// Spent like any other refused pledge: recorded, its grant let go, and gone for a later
+		// sign-in with the password.
+		assertThat(mongo.getCollection("social_link_pledges").countDocuments()).isZero();
+		assertThat(audits(AuditAction.SOCIAL_REFUSED)).anySatisfy(entry -> assertThat(entry.getMetadata())
+				.containsEntry("reason", "pledge.linkNotAllowed").containsEntry("provider", "apple"));
+		awaitRevocations(1);
+		assertThat(CONNECT.requests("/social/apple/revoke")).hasSize(1);
 	}
 
 	@Test
