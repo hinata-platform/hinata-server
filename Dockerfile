@@ -20,7 +20,11 @@ ENV TZ=UTC
 # correctly laid out and completely blank. Noto is OFL, so it ships with the
 # image rather than living in the source tree (the CJK face alone is ~10 MB).
 # Pick up Alpine security fixes published after the base image was built.
-RUN apk upgrade --no-cache && apk add --no-cache font-noto font-noto-cjk
+# busybox comes from edge until Alpine 3.24 ships the fixed busybox
+# (3.24 is at 1.37.0-r32, the fix is r33). Drop that line once 3.24 has it.
+RUN apk upgrade --no-cache && apk add --no-cache font-noto font-noto-cjk \
+  && apk add --no-cache --upgrade --repository=https://dl-cdn.alpinelinux.org/alpine/edge/main \
+     busybox busybox-binsh ssl_client
 # Fixed UID/GID so an orchestrator can enforce a non-root user by number.
 RUN addgroup -S -g 10001 hinata && adduser -S -u 10001 -G hinata hinata
 USER hinata:hinata
