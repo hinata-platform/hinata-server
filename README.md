@@ -1,5 +1,5 @@
 <p align="center">
-  <img src=".github/assets/hinata_banner.svg" alt="hinata Server" width="640">
+  <img src=".github/assets/hinata_banner.svg" alt="hinata server" width="640">
 </p>
 
 <p align="center">
@@ -7,7 +7,7 @@
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue"></a>
 </p>
 
-# hinata Server
+# hinata server
 
 hinata is an open-source project management platform that you run on your own server.
 This repository is its backend: a Spring Boot application with a REST API, backed by MongoDB.
