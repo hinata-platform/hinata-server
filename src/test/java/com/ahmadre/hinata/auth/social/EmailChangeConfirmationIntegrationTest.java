@@ -456,6 +456,36 @@ class EmailChangeConfirmationIntegrationTest extends SocialIntegrationSupport {
 				.andExpect(jsonPath("$.details.providers").value("apple"));
 	}
 
+	private void localSignInOff() {
+		ServerSettings stored = settings.get();
+		stored.getApp().setLocalAuthEnabled(false);
+		settings.save(stored);
+	}
+
+	@Test
+	void withLocalSignInOffThePasswordConfirmsNoChange() throws Exception {
+		User ada = withPassword("ada");
+		localSignInOff();
+
+		change(bearer(ada), NEW_ADDRESS, password(PASSWORD)).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.details.code").value("error.me.confirmationUnavailable"));
+		assertThat(reloaded(ada).getPendingEmail()).isNull();
+	}
+
+	@Test
+	void withLocalSignInOffTheLinkedProviderConfirmsInsteadOfThePassword() throws Exception {
+		User ada = madeByApple("ada");
+		ada.setPasswordHash(passwordEncoder.encode(PASSWORD));
+		mongo.save(ada);
+		localSignInOff();
+
+		change(bearer(ada), NEW_ADDRESS, password(PASSWORD)).andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.details.code").value("error.me.confirmationRequired"))
+				.andExpect(jsonPath("$.details.methods").value("social"))
+				.andExpect(jsonPath("$.details.providers").value("apple"));
+		assertThat(reloaded(ada).getPendingEmail()).isNull();
+	}
+
 	@Test
 	void aFreshAppleSignInConfirmsTheChange_andItsGrantIsKept() throws Exception {
 		User ada = madeByApple("ada");
