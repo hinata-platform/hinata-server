@@ -325,7 +325,17 @@ public class MeController {
 	public ResponseEntity<String> submitPasswordReset(@RequestParam String token,
 			@RequestParam String password,
 			@RequestHeader(name = "Accept-Language", required = false) String acceptLanguage) {
-		me.confirmPasswordReset(token, password);
+		try {
+			me.confirmPasswordReset(token, password);
+		}
+		catch (ApiException refused) {
+			// This form has no field for a code: an account with an authenticator resets in the app.
+			if (!"error.me.passwordResetCodeRequired".equals(refused.getMessageKey())) {
+				throw refused;
+			}
+			return PublicPage.page(resultPage(PublicPage.localeOf(acceptLanguage), "web.passwordReset.appOnlyTitle",
+					"web.passwordReset.appOnlyBody"));
+		}
 		return PublicPage.page(resultPage(PublicPage.localeOf(acceptLanguage), "web.passwordReset.doneTitle",
 				"web.passwordReset.doneBody"));
 	}

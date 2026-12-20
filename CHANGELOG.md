@@ -61,6 +61,18 @@ adheres to [Semantic Versioning](https://semver.org/).
   before this change show the error instead of starting the change. Changes
   requested before the update can still be confirmed from their mail for 24
   hours
+- **Breaking:** `POST /api/v1/auth/reset/accept` takes `code` for an account
+  with an authenticator (a code from it or a recovery code). The link proves
+  the mailbox only: without the code the server answers 400
+  `error.me.passwordResetCodeRequired`, a wrong one 403
+  `error.me.passwordResetCodeInvalid`, and nothing changes, neither the
+  password nor any session. Apps before the matching release show that
+  message; such an account resets its password with an updated app. The
+  plain web reset form points those accounts to the app. Wrong codes have a
+  counter of their own, so they never lock the owner's sign-in; each one is
+  audited and the owner is told. Every reset now records
+  `PASSWORD_RESET_COMPLETED`, tells the person, re-checks that local sign-in
+  is on, and spends its link exactly once
 - Wrong answers are counted per account wherever something the account has is
   asked again: confirming a link or an address change, the current password
   when it is changed, the code to turn two-factor off or to renew recovery

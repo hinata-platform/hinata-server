@@ -192,20 +192,9 @@ public class MeService {
 		passwordResetService.sendFor(user);
 	}
 
+	/** The plain web form's reset: as the app's, so an account with an authenticator needs its code. */
 	public void confirmPasswordReset(String token, String newPassword) {
-		User user = resolveToken(token, User::getPasswordResetTokenHash,
-				User::getPasswordResetExpiresAt, "error.me.passwordResetInvalid");
-		userService.validatePassword(newPassword);
-		user.setPasswordHash(passwordEncoder.encode(newPassword));
-		user.setPasswordChangedAt(Instant.now());
-		user.setPasswordResetTokenHash(null);
-		user.setPasswordResetExpiresAt(null);
-		users.save(user);
-		sessions.revokeAll(user.getId());
-		notifications.notifySecurityAlert(user,
-				words.of(user, "notify.security.passwordReset.title"),
-				words.of(user, "notify.security.passwordReset.body"));
-		audit.event(AuditAction.PASSWORD_RESET_COMPLETED).actor(user).log();
+		passwordResetService.complete(token, newPassword, null);
 	}
 
 	// --- Sessions -------------------------------------------------------------
