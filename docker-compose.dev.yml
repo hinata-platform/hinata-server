@@ -49,7 +49,7 @@ services:
     build:
       context: ./deploy/seaweedfs
       dockerfile_inline: |
-        FROM chrislusf/seaweedfs:4.48
+        FROM chrislusf/seaweedfs:4.58
         COPY entrypoint.sh setup.sh /opt/hinata/
     pull_policy: build
     profiles: [local-storage]
