@@ -249,7 +249,7 @@ jobs:
               "# Written by the SeaweedFS migration workflow (HIN-134). Values live in seaweedfs.env." \
               "services:" \
               "  seaweedfs:" \
-              "    image: chrislusf/seaweedfs:4.48" \
+              "    image: chrislusf/seaweedfs:4.58" \
               "    container_name: $SEAWEED" \
               "    restart: unless-stopped" \
               "    entrypoint: [\"/bin/sh\", \"/opt/hinata/entrypoint.sh\"]" \

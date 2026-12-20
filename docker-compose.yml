@@ -73,7 +73,7 @@ services:
   # it nothing stored can be read), and requests between its parts are signed. Nothing is
   # published: only hinata-server talks to it, over the stack network.
   seaweedfs:
-    image: chrislusf/seaweedfs:4.48
+    image: chrislusf/seaweedfs:4.58
     restart: unless-stopped
     # Only started with COMPOSE_PROFILES=local-storage (the default). Turn the
     # profile off when Hinata points at an external object store.

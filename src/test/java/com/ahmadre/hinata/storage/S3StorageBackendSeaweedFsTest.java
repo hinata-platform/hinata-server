@@ -42,7 +42,7 @@ class S3StorageBackendSeaweedFsTest {
 	private static final String ADMIN_SECRET = "test-admin-0123456789abcdef";
 
 	@Container
-	static final GenericContainer<?> SEAWEEDFS = new GenericContainer<>("chrislusf/seaweedfs:4.48")
+	static final GenericContainer<?> SEAWEEDFS = new GenericContainer<>("chrislusf/seaweedfs:4.58")
 			.withCopyFileToContainer(MountableFile.forHostPath("deploy/seaweedfs/entrypoint.sh"),
 					"/opt/hinata/entrypoint.sh")
 			.withCreateContainerCmdModifier(cmd -> cmd.withEntrypoint("/bin/sh", "/opt/hinata/entrypoint.sh"))
