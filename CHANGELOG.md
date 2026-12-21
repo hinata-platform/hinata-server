@@ -49,6 +49,10 @@ adheres to [Semantic Versioning](https://semver.org/).
   (`email_verified`), as Google's already did.
 
 ### Changed
+- OpenFLE 1.3.0. The entries of `openfle_fields` carry a seal; the entries
+  written by 1.2 are sealed as they are on the first start. The data key
+  rotation (`HINATA_KMS_ROTATE_DATA_KEYS`) leaves out the key of the scope
+  `openfle/register`, which seals these entries and encrypts no values.
 - **Breaking:** `POST /api/v1/me/email-change` asks for the account's
   password, or, for an account without one, a code from an authenticator set
   up before the current session (`password` or `totpCode` in the body), as

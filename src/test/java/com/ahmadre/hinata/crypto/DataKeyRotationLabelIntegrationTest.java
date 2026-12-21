@@ -5,6 +5,7 @@ import com.ahmadre.hinata.mailingest.IngestConnection;
 import com.ahmadre.hinata.notification.DeviceToken;
 import com.ahmadre.hinata.notification.DeviceTokenRepository;
 import com.ahmadre.hinata.user.User;
+import com.ahmadre.openfle.core.key.FieldStateSeal;
 import com.ahmadre.openfle.core.key.KeyChangeInProgressException;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
@@ -64,7 +65,7 @@ class DataKeyRotationLabelIntegrationTest {
 		DataKeyRotation.Result twice = rotation.run("twice").orElseThrow();
 		Map<String, Object> afterTwice = activeKeysByScope();
 		afterFirst.forEach((scope, id) -> {
-			if (!scope.equals(QUERYABLE)) {
+			if (!scope.equals(QUERYABLE) && !scope.equals(FieldStateSeal.SCOPE)) {
 				assertThat(afterTwice.get(scope)).as(scope).isNotEqualTo(id);
 			}
 		});

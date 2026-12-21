@@ -2,6 +2,7 @@ package com.ahmadre.hinata.crypto;
 
 import com.ahmadre.openfle.core.FieldContext;
 import com.ahmadre.openfle.core.key.DataKeyStore;
+import com.ahmadre.openfle.core.key.FieldStateSeal;
 import com.ahmadre.openfle.core.key.StoredDataKey;
 import com.ahmadre.openfle.mongodb.FieldMigrator;
 import com.ahmadre.openfle.mongodb.KeyRotation;
@@ -101,7 +102,9 @@ public class DataKeyRotation implements ApplicationRunner {
 		List<UUID> old = new ArrayList<>();
 		Set<String> queryableScopes = new TreeSet<>();
 		for (StoredDataKey key : store.findAll()) {
-			if (key.state() != StoredDataKey.State.ACTIVE) {
+			// the key of the register only seals entries of openfle_fields; OpenFLE keeps its old keys, which still
+			// check the seals made with them
+			if (key.state() != StoredDataKey.State.ACTIVE || key.scope().equals(FieldStateSeal.SCOPE)) {
 				continue;
 			}
 			if (key.scope().endsWith(FieldContext.QUERYABLE_SUFFIX)) {

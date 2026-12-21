@@ -5,6 +5,7 @@ import com.ahmadre.hinata.mailingest.IngestConnection;
 import com.ahmadre.hinata.notification.DeviceToken;
 import com.ahmadre.hinata.notification.DeviceTokenRepository;
 import com.ahmadre.hinata.user.User;
+import com.ahmadre.openfle.core.key.FieldStateSeal;
 import com.ahmadre.openfle.core.key.KeyChangeInProgressException;
 import org.bson.Document;
 import org.junit.jupiter.api.BeforeEach;
@@ -66,19 +67,27 @@ class DataKeyRotationIntegrationTest {
 				.totpSecret("TOTPSECRETBASE32").build());
 		mongo.save(IngestConnection.builder().id("c1").name("Inbox").host("imap.example.org").password("imap-pw").build());
 		Map<String, Object> before = activeKeysByScope();
-		assertThat(before).containsKey(QUERYABLE).hasSizeGreaterThan(1);
+		assertThat(before).containsKey(QUERYABLE).containsKey(FieldStateSeal.SCOPE).hasSizeGreaterThan(2);
 
 		DataKeyRotation.Result result = rotation.run("2026-12-14").orElseThrow();
 
 		Map<String, Object> after = activeKeysByScope();
 		assertThat(after.keySet()).isEqualTo(before.keySet());
-		before.forEach((scope, id) -> assertThat(after.get(scope)).as(scope).isNotEqualTo(id));
+		before.forEach((scope, id) -> {
+			if (scope.equals(FieldStateSeal.SCOPE)) {
+				// the key of the register seals entries, not values: it is not rotated
+				assertThat(after.get(scope)).as(scope).isEqualTo(id);
+			}
+			else {
+				assertThat(after.get(scope)).as(scope).isNotEqualTo(id);
+			}
+		});
 		// Every old key is gone but the queryable one, which stays readable until the finish.
 		assertThat(mongo.count(new Query(), "openfle_keys")).isEqualTo(after.size() + 1);
-		assertThat(result.scopes()).isEqualTo(before.size() - 1);
+		assertThat(result.scopes()).isEqualTo(before.size() - 2);
 		assertThat(result.queryableScopes()).isEqualTo(1);
 		assertThat(result.reencrypted()).isEqualTo(2);
-		assertThat(result.retired()).isEqualTo(before.size() - 1);
+		assertThat(result.retired()).isEqualTo(before.size() - 2);
 		assertThat(mongo.findById("u1", User.class).getTotpSecret()).isEqualTo("TOTPSECRETBASE32");
 		assertThat(mongo.findById("c1", IngestConnection.class).getPassword()).isEqualTo("imap-pw");
 	}
