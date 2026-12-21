@@ -98,8 +98,7 @@
                 style="height:6px;line-height:6px;font-size:0;background:#E4CE96;border-radius:999px">
               <div th:style="'width:' + ${pct} + '%;height:6px;line-height:6px;font-size:0;background:#B9831F;border-radius:999px'"
                    style="height:6px;line-height:6px;font-size:0;background:#B9831F;border-radius:999px">&nbsp;</div>
-              </a>
-      </td>
+            </td>
           </tr>
         </table>
 
@@ -108,6 +107,7 @@
           <span th:if="${sprint.days > 0}" th:text="#{email.weekly.sprintDay(${sprint.day}, ${sprint.days})} + ' · '">Day 3 of 10 · </span>
           <span th:text="#{email.weekly.sprintIssues(${sprint.issuesDone}, ${sprint.issuesTotal})}">6 of 14 issues done</span>
         </div>
+        </a>
       </td>
     </tr>
   </table>

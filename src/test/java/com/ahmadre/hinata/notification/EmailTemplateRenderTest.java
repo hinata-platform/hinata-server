@@ -210,10 +210,35 @@ class EmailTemplateRenderTest {
 	@Test
 	void figureTilesStayInOneRowOnAPhone() {
 		String html = render("email/weekly-summary", "de");
-		assertThat(html)
-				.doesNotContain(".hn-stat { display: block")
-				.contains(".hn-stat-num")
-				.contains("class=\"hn-stat-num\"");
+		int media = html.indexOf("@media (max-width: 620px)");
+		assertThat(media).isNotNegative();
+		String phoneRules = html.substring(media, html.indexOf("@media", media + 1));
+		// No rule of the phone breakpoint that targets a tile may stack or stretch it.
+		phoneRules.lines()
+				.filter(line -> line.contains(".hn-stat"))
+				.forEach(line -> assertThat(line.replace(" ", ""))
+						.as(line)
+						.doesNotContain("display:block")
+						.doesNotContain("width:100%"));
+		assertThat(countOf(html, "class=\"hn-stat\"")).isEqualTo(3);
+	}
+
+	/**
+	 * The sprint card is one link. Its anchor must close inside the card's own
+	 * cell, after the burn-down table, or mail clients cut the link short.
+	 */
+	@Test
+	void theSprintCardLinkWrapsTheWholeCard() {
+		String html = render("email/weekly-summary", "de");
+		int open = html.indexOf("href=\"https://track.asta.hn/board/b12\"");
+		assertThat(open).isNotNegative();
+		String card = html.substring(open, html.indexOf("</a>", open));
+		assertThat(countOf(card, "<td")).isEqualTo(countOf(card, "</td>"));
+		assertThat(countOf(card, "<table")).isEqualTo(countOf(card, "</table>"));
+		assertThat(card).contains("hn-eyebrow").contains("<table");
+		// Nothing but whitespace between the anchor's end and the end of the card's cell.
+		assertThat(html.substring(open + card.length(), html.indexOf("</td>", open + card.length())).strip())
+				.isEqualTo("</a>");
 	}
 
 	private static int countOf(String haystack, String needle) {
