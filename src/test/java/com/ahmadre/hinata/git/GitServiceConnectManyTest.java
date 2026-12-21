@@ -50,11 +50,12 @@ class GitServiceConnectManyTest {
 		when(config.publicApiBase()).thenReturn("https://api.example.test/api/v1");
 		git = new GitService(projects, mock(IssueService.class), mock(RichTextService.class),
 				mock(GitDevInfoRepository.class), config, api, sessions, mock(TimeTrackingService.class),
-				mock(UserService.class), mock(AuditService.class), Clock.systemUTC());
+				mock(UserService.class), mock(AuditService.class), Clock.systemUTC(),
+				new SelfHostedGitHosts(List.of("gitlab=gitlab.example.com", "github=ghe.example.com:8443")));
 		project = Project.builder().id("p1").key("HP").workflowStates(new ArrayList<>()).build();
 		when(projects.get("p1")).thenReturn(project);
 		when(projects.save(any(Project.class))).thenAnswer(call -> call.getArgument(0));
-		when(api.registerWebhook(anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
+		when(api.registerWebhook(anyString(), any(), anyString(), anyString(), anyString(), anyString(), anyString()))
 				.thenReturn("hook");
 		GitOAuthSession session = GitOAuthSession.builder().state("s1").userId("u1").projectId("p1")
 				.provider("github").status(GitOAuthSession.Status.AUTHORIZED).token("tok").build();
@@ -69,7 +70,7 @@ class GitServiceConnectManyTest {
 		assertThat(saved.getGit().getRepo()).isEqualTo("api");
 		assertThat(saved.allRepos()).allSatisfy(g -> assertThat(g.getMethod()).isEqualTo("oauth"));
 		assertThat(saved.allRepos()).extracting(Project.Git::getId).doesNotHaveDuplicates();
-		verify(api, times(2)).registerWebhook(eq("github"), eq("tok"), eq("acme"), anyString(), anyString(),
+		verify(api, times(2)).registerWebhook(eq("github"), eq(null), eq("tok"), eq("acme"), anyString(), anyString(),
 				anyString());
 		verify(projects, times(1)).save(project);
 		verify(sessions).deleteById("s1");
@@ -109,7 +110,7 @@ class GitServiceConnectManyTest {
 		assertThatThrownBy(() -> git.connect("p1", "github", "acme", many, "s1", lead))
 				.isInstanceOf(ApiException.class)
 				.hasMessageContaining("error.git.tooManyRepos");
-		verify(api, never()).registerWebhook(anyString(), anyString(), anyString(), anyString(), anyString(),
+		verify(api, never()).registerWebhook(anyString(), any(), anyString(), anyString(), anyString(), anyString(),
 				anyString());
 	}
 
@@ -124,6 +125,7 @@ class GitServiceConnectManyTest {
 			assertThat(g.getProvider()).isEqualTo("gitlab");
 			assertThat(g.getOwner()).isEqualTo("team");
 			assertThat(g.getMethod()).isEqualTo("token");
+			assertThat(g.getApiHost()).isEqualTo("gitlab.example.com");
 		});
 	}
 
@@ -140,7 +142,7 @@ class GitServiceConnectManyTest {
 	@Test
 	void connect_registersWebhooksConcurrently() {
 		CountDownLatch bothInFlight = new CountDownLatch(2);
-		when(api.registerWebhook(anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
+		when(api.registerWebhook(anyString(), any(), anyString(), anyString(), anyString(), anyString(), anyString()))
 				.thenAnswer(call -> {
 					bothInFlight.countDown();
 					// Only returns a hook id when a second registration runs at the same time.
@@ -160,7 +162,7 @@ class GitServiceConnectManyTest {
 					.isInstanceOf(ApiException.class)
 					.hasMessageContaining("error.git.invalidRepo");
 		}
-		verify(api, never()).registerWebhook(anyString(), anyString(), anyString(), anyString(), anyString(),
+		verify(api, never()).registerWebhook(anyString(), any(), anyString(), anyString(), anyString(), anyString(),
 				anyString());
 		verify(projects, never()).save(any());
 	}
@@ -195,14 +197,76 @@ class GitServiceConnectManyTest {
 	}
 
 	@Test
-	void connectToken_onASelfHostedInstance_neverSendsTheTokenToACloudApi() {
-		Project saved = git.connectToken("p1", List.of(
-				"https://gitlab.firma.de/team/api",
-				"https://gitlab.firma.de/team/web"), "glpat-x", lead);
+	void connectToken_onAnUnapprovedHost_isABadRequest() {
+		for (String url : List.of("https://gitlab.firma.de/team/api", "https://ghe.example.com/team/api",
+				"https://gitlab.example.com:8443/team/api", "http://localhost/team/api")) {
+			assertThatThrownBy(() -> git.connectToken("p1", List.of(url), "glpat-x", lead))
+					.as(url)
+					.isInstanceOf(ApiException.class)
+					.hasMessageContaining("error.git.hostNotAllowed");
+		}
+		verify(api, never()).registerWebhook(anyString(), any(), anyString(), anyString(), anyString(),
+				anyString(), anyString());
+		verify(projects, never()).save(any());
+	}
 
-		assertThat(saved.allRepos()).hasSize(2);
-		verify(api, never()).registerWebhook(anyString(), anyString(), anyString(), anyString(), anyString(),
-				anyString());
+	@Test
+	void connectToken_onAnApprovedHost_registersTheWebhooksThere() {
+		Project saved = git.connectToken("p1", List.of(
+				"https://ghe.example.com:8443/acme/api",
+				"https://ghe.example.com:8443/acme/web.git"), "ghp-x", lead);
+
+		assertThat(saved.allRepos()).allSatisfy(g -> {
+			assertThat(g.getProvider()).isEqualTo("github");
+			assertThat(g.getApiHost()).isEqualTo("ghe.example.com:8443");
+			assertThat(g.getWebhookId()).isEqualTo("hook");
+		});
+		verify(api, times(2)).registerWebhook(eq("github"), eq("ghe.example.com:8443"), eq("ghp-x"), eq("acme"),
+				anyString(), anyString(), anyString());
+	}
+
+	@Test
+	void connectToken_onASelfHostedGitLab_keepsTheWholeGroupPath() {
+		Project saved = git.connectToken("p1", List.of("https://gitlab.example.com/group/sub/api.git"),
+				"glpat-x", lead);
+
+		assertThat(saved.getGit().getOwner()).isEqualTo("group/sub");
+		assertThat(saved.getGit().getRepo()).isEqualTo("api");
+	}
+
+	@Test
+	void connectToken_withoutOwnerAndRepo_isABadRequest() {
+		for (String url : List.of("https://github.com/repo", "github.com", "https://github.com/acme/api/tree/main",
+				"https://gitlab.example.com/app")) {
+			assertThatThrownBy(() -> git.connectToken("p1", List.of(url), "x", lead))
+					.as(url)
+					.isInstanceOf(ApiException.class)
+					.hasMessageContaining("error.git.invalidRepoUrl");
+		}
+		verify(projects, never()).save(any());
+	}
+
+	@Test
+	void connectToken_onAGitLabPageBelowTheRepo_takesTheRepo() {
+		Project saved = git.connectToken("p1", List.of("https://gitlab.example.com/group/app/-/tree/main"),
+				"glpat-x", lead);
+
+		assertThat(saved.getGit().getOwner()).isEqualTo("group");
+		assertThat(saved.getGit().getRepo()).isEqualTo("app");
+	}
+
+	@Test
+	void connectToken_keepsTheWwwOfASelfHostedServer() {
+		assertThatThrownBy(() -> git.connectToken("p1", List.of("https://www.gitlab.example.com/team/api"), "x", lead))
+				.isInstanceOf(ApiException.class)
+				.hasMessageContaining("error.git.hostNotAllowed");
+	}
+
+	@Test
+	void connectToken_onACloudHost_keepsNoApiHost() {
+		Project saved = git.connectToken("p1", List.of("https://github.com/acme/api"), "ghp-x", lead);
+
+		assertThat(saved.getGit().getApiHost()).isNull();
 	}
 
 	@Test
@@ -210,7 +274,7 @@ class GitServiceConnectManyTest {
 		git.connectToken("p1", List.of("https://github.com/acme/api", "https://www.github.com/acme/web"),
 				"ghp-x", lead);
 
-		verify(api, times(2)).registerWebhook(eq("github"), eq("ghp-x"), eq("acme"), anyString(), anyString(),
+		verify(api, times(2)).registerWebhook(eq("github"), eq(null), eq("ghp-x"), eq("acme"), anyString(), anyString(),
 				anyString());
 	}
 }

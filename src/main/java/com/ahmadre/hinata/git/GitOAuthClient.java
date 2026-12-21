@@ -11,12 +11,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -26,13 +28,22 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Real provider API client for the OAuth flow — no emulation. Exchanges the
  * authorization {@code code} for an access token and lists the account's owners
  * (orgs / groups / workspaces) and repositories against the provider's live REST
- * API (GitHub, GitLab, Bitbucket SaaS). Self-managed instances use the URL+token
- * path instead and never reach here.
+ * API (GitHub, GitLab, Bitbucket SaaS). Repos on a self-hosted server an operator
+ * approved ({@link SelfHostedGitHosts}) are linked with a token instead; the calls
+ * made for a connection afterwards (commit stats, merge, webhooks) go to that
+ * server's API when the connection carries an {@code apiHost}.
  */
 @Component
 @RequiredArgsConstructor
@@ -44,6 +55,16 @@ public class GitOAuthClient {
 	private static final String GL_API = "https://gitlab.com/api/v4";
 	private static final String BB_API = "https://api.bitbucket.org/2.0";
 	private static final String ACCEPT = "Accept";
+
+	/** The hosts of the public APIs, the only ones {@link #http} talks to. */
+	private static final Set<String> CLOUD_API_HOSTS = Set.of(
+			"api.github.com", "github.com", "gitlab.com", "api.bitbucket.org", "bitbucket.org");
+
+	/** Longest response body read from any provider; listing 100 repos stays far below it. */
+	static final int MAX_BODY_BYTES = 8 * 1024 * 1024;
+
+	/** Extra time a whole exchange, body included, may take beyond the request's own timeout. */
+	private static final Duration BODY_GRACE = Duration.ofSeconds(10);
 	private static final String APPLICATION_JSON = "application/json";
 
 	/** Canonical GitHub-linguist colours for the few languages worth a dot. */
@@ -60,6 +81,7 @@ public class GitOAuthClient {
 			Map.entry("Vue", "41B883"), Map.entry("Scala", "C22D40"));
 
 	private final GitIntegrationSettings config;
+	private final SelfHostedGitHosts selfHostedHosts;
 	// Self-contained mapper: the app registers no ObjectMapper bean (Spring MVC
 	// uses its own internal one), so we don't depend on injection here.
 	private final ObjectMapper mapper = new ObjectMapper();
@@ -68,6 +90,16 @@ public class GitOAuthClient {
 			.followRedirects(HttpClient.Redirect.NORMAL)
 			.connectTimeout(Duration.ofSeconds(8))
 			.build();
+
+	/**
+	 * For self-hosted servers: a response is answered where it came from, so a
+	 * redirect can never carry the access token on to another host.
+	 */
+	private final HttpClient selfHostedHttp = HttpClient.newBuilder()
+			.followRedirects(HttpClient.Redirect.NEVER)
+			.connectTimeout(Duration.ofSeconds(8))
+			.build();
+
 
 	// ─────────────────────────── code → token ───────────────────────────
 
@@ -254,15 +286,17 @@ public class GitOAuthClient {
 	 * unreachable self-managed host) yields zeros rather than throwing, so
 	 * recording the commit is never blocked.
 	 */
-	public CommitStats commitStats(String provider, String token, String owner, String repo, String sha) {
+	public CommitStats commitStats(String provider, String apiHost, String token, String owner, String repo,
+			String sha) {
 		if (token == null || token.isBlank() || sha == null || sha.isBlank()) {
 			return CommitStats.NONE;
 		}
 		try {
+			String base = apiBase(provider, apiHost);
 			return switch (provider) {
-				case "github" -> githubCommitStats(token, owner, repo, sha);
-				case "gitlab" -> gitlabCommitStats(token, owner, repo, sha);
-				case "bitbucket" -> bitbucketCommitStats(token, owner, repo, sha);
+				case "github" -> githubCommitStats(base, token, owner, repo, sha);
+				case "gitlab" -> gitlabCommitStats(base, token, owner, repo, sha);
+				case "bitbucket" -> bitbucketCommitStats(base, token, owner, repo, sha);
 				default -> CommitStats.NONE;
 			};
 		}
@@ -272,8 +306,8 @@ public class GitOAuthClient {
 		}
 	}
 
-	private CommitStats githubCommitStats(String token, String owner, String repo, String sha) {
-		HttpResponse<String> resp = get(GH_API + "/repos/" + enc(owner) + "/" + enc(repo)
+	private CommitStats githubCommitStats(String base, String token, String owner, String repo, String sha) {
+		HttpResponse<String> resp = get(base + "/repos/" + enc(owner) + "/" + enc(repo)
 				+ "/commits/" + enc(sha), token);
 		if (resp.statusCode() / 100 != 2) {
 			return CommitStats.NONE;
@@ -282,8 +316,8 @@ public class GitOAuthClient {
 		return new CommitStats(stats.path("additions").asInt(0), stats.path("deletions").asInt(0));
 	}
 
-	private CommitStats gitlabCommitStats(String token, String owner, String repo, String sha) {
-		HttpResponse<String> resp = get(GL_API + "/projects/" + enc(owner + "/" + repo)
+	private CommitStats gitlabCommitStats(String base, String token, String owner, String repo, String sha) {
+		HttpResponse<String> resp = get(base + "/projects/" + enc(owner + "/" + repo)
 				+ "/repository/commits/" + enc(sha), token);
 		if (resp.statusCode() / 100 != 2) {
 			return CommitStats.NONE;
@@ -292,9 +326,9 @@ public class GitOAuthClient {
 		return new CommitStats(stats.path("additions").asInt(0), stats.path("deletions").asInt(0));
 	}
 
-	private CommitStats bitbucketCommitStats(String token, String owner, String repo, String sha) {
+	private CommitStats bitbucketCommitStats(String base, String token, String owner, String repo, String sha) {
 		// Bitbucket commits carry no line totals; sum the diffstat entries instead.
-		HttpResponse<String> resp = get(BB_API + "/repositories/" + enc(owner) + "/" + enc(repo)
+		HttpResponse<String> resp = get(base + "/repositories/" + enc(owner) + "/" + enc(repo)
 				+ "/diffstat/" + enc(sha) + "?pagelen=100", token);
 		if (resp.statusCode() / 100 != 2) {
 			return CommitStats.NONE;
@@ -316,34 +350,35 @@ public class GitOAuthClient {
 	 * the caller never records a fake merge — the failure propagates to the client
 	 * and the optimistic UI rolls back.
 	 */
-	public void mergePr(String provider, String token, String owner, String repo, int number) {
+	public void mergePr(String provider, String apiHost, String token, String owner, String repo, int number) {
 		if (token == null || token.isBlank()) {
 			throw ApiException.badRequest("error.git.mergeFailed");
 		}
+		String base = apiBase(provider, apiHost);
 		switch (provider) {
-			case "github" -> githubMerge(token, owner, repo, number);
-			case "gitlab" -> gitlabMerge(token, owner, repo, number);
-			case "bitbucket" -> bitbucketMerge(token, owner, repo, number);
+			case "github" -> githubMerge(base, token, owner, repo, number);
+			case "gitlab" -> gitlabMerge(base, token, owner, repo, number);
+			case "bitbucket" -> bitbucketMerge(base, token, owner, repo, number);
 			default -> throw ApiException.badRequest("error.git.unknownProvider", provider);
 		}
 	}
 
-	private void githubMerge(String token, String owner, String repo, int number) {
+	private void githubMerge(String base, String token, String owner, String repo, int number) {
 		ObjectNode body = mapper.createObjectNode();
 		body.put("merge_method", "merge");
-		putJson(GH_API + "/repos/" + enc(owner) + "/" + enc(repo) + "/pulls/" + number + "/merge",
+		putJson(base + "/repos/" + enc(owner) + "/" + enc(repo) + "/pulls/" + number + "/merge",
 				token, body, "error.git.mergeFailed");
 	}
 
-	private void gitlabMerge(String token, String owner, String repo, int number) {
-		putJson(GL_API + "/projects/" + enc(owner + "/" + repo) + "/merge_requests/" + number + "/merge",
+	private void gitlabMerge(String base, String token, String owner, String repo, int number) {
+		putJson(base + "/projects/" + enc(owner + "/" + repo) + "/merge_requests/" + number + "/merge",
 				token, mapper.createObjectNode(), "error.git.mergeFailed");
 	}
 
-	private void bitbucketMerge(String token, String owner, String repo, int number) {
+	private void bitbucketMerge(String base, String token, String owner, String repo, int number) {
 		// Bitbucket merges via POST (no body required).
 		HttpResponse<String> resp = send(HttpRequest.newBuilder(URI.create(
-				BB_API + "/repositories/" + enc(owner) + "/" + enc(repo) + "/pullrequests/" + number + "/merge"))
+				base + "/repositories/" + enc(owner) + "/" + enc(repo) + "/pullrequests/" + number + "/merge"))
 				.timeout(Duration.ofSeconds(20))
 				.header("Authorization", "Bearer " + token)
 				.header(ACCEPT, APPLICATION_JSON)
@@ -388,31 +423,34 @@ public class GitOAuthClient {
 	 * id (kept so it can be removed on disconnect). Throws on failure — callers
 	 * treat webhook setup as best-effort.
 	 */
-	public String registerWebhook(String provider, String token, String owner, String repo,
+	public String registerWebhook(String provider, String apiHost, String token, String owner, String repo,
 			String callbackUrl, String secret) {
+		String base = apiBase(provider, apiHost);
 		return switch (provider) {
-			case "github" -> githubHook(token, owner, repo, callbackUrl, secret);
-			case "gitlab" -> gitlabHook(token, owner, repo, callbackUrl, secret);
-			case "bitbucket" -> bitbucketHook(token, owner, repo, callbackUrl, secret);
+			case "github" -> githubHook(base, token, owner, repo, callbackUrl, secret);
+			case "gitlab" -> gitlabHook(base, token, owner, repo, callbackUrl, secret);
+			case "bitbucket" -> bitbucketHook(base, token, owner, repo, callbackUrl, secret);
 			default -> throw ApiException.badRequest("error.git.unknownProvider", provider);
 		};
 	}
 
 	/** Best-effort removal of a previously registered webhook. */
-	public void deleteWebhook(String provider, String token, String owner, String repo, String hookId) {
+	public void deleteWebhook(String provider, String apiHost, String token, String owner, String repo,
+			String hookId) {
 		if (hookId == null || hookId.isBlank()) {
 			return;
 		}
-		String url = switch (provider) {
-			case "github" -> GH_API + "/repos/" + enc(owner) + "/" + enc(repo) + "/hooks/" + enc(hookId);
-			case "gitlab" -> GL_API + "/projects/" + enc(owner + "/" + repo) + "/hooks/" + hookId;
-			case "bitbucket" -> BB_API + "/repositories/" + enc(owner) + "/" + enc(repo) + "/hooks/" + enc(hookId);
-			default -> null;
-		};
-		if (url == null) {
-			return;
-		}
 		try {
+			String base = apiBase(provider, apiHost);
+			String url = switch (provider) {
+				case "github" -> base + "/repos/" + enc(owner) + "/" + enc(repo) + "/hooks/" + enc(hookId);
+				case "gitlab" -> base + "/projects/" + enc(owner + "/" + repo) + "/hooks/" + enc(hookId);
+				case "bitbucket" -> base + "/repositories/" + enc(owner) + "/" + enc(repo) + "/hooks/" + enc(hookId);
+				default -> null;
+			};
+			if (url == null) {
+				return;
+			}
 			send(HttpRequest.newBuilder(URI.create(url))
 					.timeout(Duration.ofSeconds(12))
 					.header("Authorization", "Bearer " + token)
@@ -425,7 +463,8 @@ public class GitOAuthClient {
 		}
 	}
 
-	private String githubHook(String token, String owner, String repo, String callbackUrl, String secret) {
+	private String githubHook(String base, String token, String owner, String repo, String callbackUrl,
+			String secret) {
 		ObjectNode cfg = mapper.createObjectNode();
 		cfg.put("url", callbackUrl);
 		cfg.put("content_type", "json");
@@ -440,11 +479,12 @@ public class GitOAuthClient {
 		events.add("pull_request");
 		events.add("workflow_run");
 		body.set("config", cfg);
-		JsonNode resp = postJson(GH_API + "/repos/" + enc(owner) + "/" + enc(repo) + "/hooks", token, body);
+		JsonNode resp = postJson(base + "/repos/" + enc(owner) + "/" + enc(repo) + "/hooks", token, body);
 		return resp.path("id").asText(null);
 	}
 
-	private String gitlabHook(String token, String owner, String repo, String callbackUrl, String secret) {
+	private String gitlabHook(String base, String token, String owner, String repo, String callbackUrl,
+			String secret) {
 		ObjectNode body = mapper.createObjectNode();
 		body.put("url", callbackUrl);
 		body.put("token", secret);
@@ -452,11 +492,12 @@ public class GitOAuthClient {
 		body.put("merge_requests_events", true);
 		body.put("pipeline_events", true);
 		body.put("enable_ssl_verification", true);
-		JsonNode resp = postJson(GL_API + "/projects/" + enc(owner + "/" + repo) + "/hooks", token, body);
+		JsonNode resp = postJson(base + "/projects/" + enc(owner + "/" + repo) + "/hooks", token, body);
 		return resp.path("id").asText(null);
 	}
 
-	private String bitbucketHook(String token, String owner, String repo, String callbackUrl, String secret) {
+	private String bitbucketHook(String base, String token, String owner, String repo, String callbackUrl,
+			String secret) {
 		// Bitbucket Cloud webhooks are unsigned, so the shared secret rides in the
 		// callback query string and is checked on receipt.
 		ObjectNode body = mapper.createObjectNode();
@@ -469,7 +510,7 @@ public class GitOAuthClient {
 		events.add("pullrequest:updated");
 		events.add("pullrequest:fulfilled");
 		events.add("pullrequest:rejected");
-		JsonNode resp = postJson(BB_API + "/repositories/" + enc(owner) + "/" + enc(repo) + "/hooks", token, body);
+		JsonNode resp = postJson(base + "/repositories/" + enc(owner) + "/" + enc(repo) + "/hooks", token, body);
 		return resp.path("uuid").asText(null);
 	}
 
@@ -497,6 +538,27 @@ public class GitOAuthClient {
 	}
 
 	// ─────────────────────────── HTTP plumbing ───────────────────────────
+
+	/**
+	 * The REST base a connection's calls go to: the provider's public API, or the
+	 * API of the self-hosted server in {@code apiHost}. That host is checked
+	 * against the approved list on every call, so a server taken off the list
+	 * (which applies from the next restart) gets no further calls.
+	 */
+	String apiBase(String provider, String apiHost) {
+		if (apiHost == null || apiHost.isBlank()) {
+			return switch (provider) {
+				case "github" -> GH_API;
+				case "gitlab" -> GL_API;
+				case "bitbucket" -> BB_API;
+				default -> throw ApiException.badRequest("error.git.unknownProvider", provider);
+			};
+		}
+		if (!selfHostedHosts.isApproved(provider, apiHost)) {
+			throw ApiException.badRequest("error.git.hostNotAllowed", apiHost);
+		}
+		return SelfHostedGitHosts.apiBase(provider, apiHost);
+	}
 
 	private JsonNode postForm(String url, String body, Map<String, String> headers) {
 		HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(url))
@@ -533,16 +595,78 @@ public class GitOAuthClient {
 				.build());
 	}
 
+	/**
+	 * Sends a request and reads its body as text. The request's timeout only
+	 * covers the wait for the headers, so the whole exchange gets its own limit,
+	 * and a body larger than {@link #MAX_BODY_BYTES} is refused.
+	 */
 	private HttpResponse<String> send(HttpRequest request) {
+		HttpClient client = CLOUD_API_HOSTS.contains(request.uri().getHost()) ? http : selfHostedHttp;
+		Duration limit = request.timeout().orElse(Duration.ofSeconds(15)).plus(BODY_GRACE);
+		CompletableFuture<HttpResponse<String>> exchange =
+				client.sendAsync(request, info -> new LimitedStringBody(MAX_BODY_BYTES));
 		try {
-			return http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-		}
-		catch (IOException e) {
-			throw ApiException.badRequest("error.git.apiFailed");
+			return exchange.get(limit.toMillis(), TimeUnit.MILLISECONDS);
 		}
 		catch (InterruptedException e) {
+			exchange.cancel(true);
 			Thread.currentThread().interrupt();
 			throw ApiException.badRequest("error.git.apiFailed");
+		}
+		catch (ExecutionException | TimeoutException e) {
+			exchange.cancel(true);
+			throw ApiException.badRequest("error.git.apiFailed");
+		}
+	}
+
+	/** Collects a UTF-8 body and gives up once it grows past {@code max} bytes. */
+	static final class LimitedStringBody implements HttpResponse.BodySubscriber<String> {
+
+		private final int max;
+		private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		private final CompletableFuture<String> result = new CompletableFuture<>();
+		private Flow.Subscription subscription;
+
+		LimitedStringBody(int max) {
+			this.max = max;
+		}
+
+		@Override
+		public CompletionStage<String> getBody() {
+			return result;
+		}
+
+		@Override
+		public void onSubscribe(Flow.Subscription subscription) {
+			this.subscription = subscription;
+			subscription.request(Long.MAX_VALUE);
+		}
+
+		@Override
+		public void onNext(List<ByteBuffer> items) {
+			if (result.isDone()) {
+				return;
+			}
+			for (ByteBuffer item : items) {
+				if (bytes.size() + item.remaining() > max) {
+					subscription.cancel();
+					result.completeExceptionally(new IOException("response body larger than " + max + " bytes"));
+					return;
+				}
+				byte[] chunk = new byte[item.remaining()];
+				item.get(chunk);
+				bytes.writeBytes(chunk);
+			}
+		}
+
+		@Override
+		public void onError(Throwable error) {
+			result.completeExceptionally(error);
+		}
+
+		@Override
+		public void onComplete() {
+			result.complete(bytes.toString(StandardCharsets.UTF_8));
 		}
 	}
 

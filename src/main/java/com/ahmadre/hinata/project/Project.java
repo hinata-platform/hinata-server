@@ -261,6 +261,12 @@ public class Project {
 		private String id;
 		/** Provider id: {@code github} | {@code gitlab} | {@code bitbucket}. */
 		private String provider;
+		/**
+		 * Host of a self-hosted server ({@code git.example.org[:port]}) whose API this
+		 * connection talks to; null for the provider's public service. Only hosts an
+		 * operator approved in {@code HINATA_GIT_SELF_HOSTED_HOSTS} are ever stored.
+		 */
+		private String apiHost;
 		/** Org / group / workspace slug that owns the repository. */
 		private String owner;
 		/** Repository / project name. */
@@ -283,7 +289,8 @@ public class Project {
 		@Field("encryptedToken")
 		@EncryptedField("git.token")
 		private String token;
-		/** Provider webhook id, kept so the hook can be removed on disconnect. */
+		/** Provider webhook id, kept so the hook can be removed on disconnect. Never sent to clients. */
+		@JsonIgnore
 		private String webhookId;
 		/** Webhook signing secret, encrypted at rest by OpenFLE. Never sent to clients. */
 		@JsonIgnore

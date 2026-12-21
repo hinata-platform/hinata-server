@@ -313,6 +313,9 @@ hinata:
     bitbucket-client-id: ${HINATA_GIT_BITBUCKET_CLIENT_ID:}
     bitbucket-client-secret: ${HINATA_GIT_BITBUCKET_CLIENT_SECRET:}
     webhook-base-url: ${HINATA_GIT_WEBHOOK_BASE_URL:}
+    # Self-hosted GitLab or GitHub Enterprise servers people may connect, comma
+    # separated: gitlab=git.example.org,github=ghe.example.org:8443,gitlab=*.example.org
+    self-hosted-hosts: ${HINATA_GIT_SELF_HOSTED_HOSTS:}
   ics:
     # Key for the calendar subscription URLs stored at rest: Base64, at least 32
     # bytes (openssl rand -base64 32). Empty on purpose. Without it the server
