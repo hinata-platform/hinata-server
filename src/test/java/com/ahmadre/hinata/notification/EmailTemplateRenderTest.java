@@ -186,6 +186,44 @@ class EmailTemplateRenderTest {
 				.contains("1 überfällig");
 	}
 
+	/** Every tile, row and card of the digest opens what it shows. */
+	@Test
+	void weeklySummaryLinksEveryEntry() {
+		String html = render("email/weekly-summary", "de");
+		String base = "https://track.asta.hn";
+		assertThat(html)
+				// highlights and the week ahead: one link per issue (two for a dated to-do)
+				.contains("href=\"" + base + "/issues/HIN-131\"")
+				.contains("href=\"" + base + "/issues/HIN-127\"")
+				.contains("href=\"" + base + "/issues/HIN-119\"")
+				.contains("href=\"" + base + "/issues/HIN-151\"")
+				// sprint card, contributors, tiles and the "more" line
+				.contains("href=\"" + base + "/board/b12\"")
+				.contains("href=\"" + base + "/people/mw\"")
+				.contains("href=\"" + base + "/time\"");
+		assertThat(countOf(html, "href=\"" + base + "/issues/HIN-142\"")).isEqualTo(2);
+		// two tiles, the "more" line and the button
+		assertThat(countOf(html, "href=\"" + base + "/weekly-summary\"")).isEqualTo(4);
+	}
+
+	/** On a phone the figure tiles stay in one row; the breakpoint only tightens them. */
+	@Test
+	void figureTilesStayInOneRowOnAPhone() {
+		String html = render("email/weekly-summary", "de");
+		assertThat(html)
+				.doesNotContain(".hn-stat { display: block")
+				.contains(".hn-stat-num")
+				.contains("class=\"hn-stat-num\"");
+	}
+
+	private static int countOf(String haystack, String needle) {
+		int count = 0;
+		for (int i = haystack.indexOf(needle); i >= 0; i = haystack.indexOf(needle, i + 1)) {
+			count++;
+		}
+		return count;
+	}
+
 	private String render(String template, String locale) {
 		return mail.render(engine, EmailFixtures.templateOf(template),
 				EmailFixtures.model(template, locale));

@@ -317,10 +317,14 @@ final class EmailFixtures {
 		m.put("created", 23L);
 		m.put("focusLabel", "6h 40m");
 		m.put("ctaLink", BASE + "/weekly-summary");
+		m.put("summaryLink", BASE + "/weekly-summary");
+		m.put("focusLink", BASE + "/time");
+		m.put("moreLink", BASE + "/weekly-summary");
 
 		m.put("sprint", Map.of(
 				"name", "Sprint 12 · Kalender & Zeiterfassung",
-				"day", 6, "days", 10, "issuesDone", 9L, "issuesTotal", 21L));
+				"day", 6, "days", 10, "issuesDone", 9L, "issuesTotal", 21L,
+				"link", BASE + "/board/b12"));
 
 		m.put("contributors", List.of(
 				contributor("Marek Wilczyński", "MW", 7L),
@@ -349,11 +353,12 @@ final class EmailFixtures {
 	}
 
 	private static Map<String, Object> contributor(String name, String initials, long completed) {
-		return Map.of("displayName", name, "initials", initials, "completed", completed);
+		return Map.of("displayName", name, "initials", initials, "completed", completed,
+				"link", BASE + "/people/" + initials.toLowerCase(java.util.Locale.ROOT));
 	}
 
 	private static Map<String, Object> issue(String readableId, String title) {
-		return Map.of("readableId", readableId, "title", title);
+		return Map.of("readableId", readableId, "title", title, "link", BASE + "/issues/" + readableId);
 	}
 
 	private static Map<String, Object> todo(String id, String title, String due, boolean overdue) {
@@ -362,6 +367,7 @@ final class EmailFixtures {
 		m.put("title", title);
 		m.put("due", due);
 		m.put("overdue", overdue);
+		m.put("link", BASE + "/issues/" + id);
 		return m;
 	}
 }
