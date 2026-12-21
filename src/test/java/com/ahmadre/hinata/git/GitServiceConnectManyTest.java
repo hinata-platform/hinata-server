@@ -16,6 +16,8 @@ import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -133,5 +135,82 @@ class GitServiceConnectManyTest {
 				.isInstanceOf(ApiException.class)
 				.hasMessageContaining("error.git.mixedHosts");
 		verify(projects, never()).save(any());
+	}
+
+	@Test
+	void connect_registersWebhooksConcurrently() {
+		CountDownLatch bothInFlight = new CountDownLatch(2);
+		when(api.registerWebhook(anyString(), anyString(), anyString(), anyString(), anyString(), anyString()))
+				.thenAnswer(call -> {
+					bothInFlight.countDown();
+					// Only returns a hook id when a second registration runs at the same time.
+					return bothInFlight.await(5, TimeUnit.SECONDS) ? "hook" : null;
+				});
+
+		Project saved = git.connect("p1", "github", "acme", List.of("api", "web"), "s1", lead);
+
+		assertThat(saved.allRepos()).allSatisfy(g -> assertThat(g.getWebhookId()).isEqualTo("hook"));
+	}
+
+	@Test
+	void connect_withAnUnsafeRepoName_isABadRequest() {
+		for (String unsafe : List.of("neu?", "..", "a/b", "x#y")) {
+			assertThatThrownBy(() -> git.connect("p1", "github", "acme", List.of("api", unsafe), "s1", lead))
+					.as(unsafe)
+					.isInstanceOf(ApiException.class)
+					.hasMessageContaining("error.git.invalidRepo");
+		}
+		verify(api, never()).registerWebhook(anyString(), anyString(), anyString(), anyString(), anyString(),
+				anyString());
+		verify(projects, never()).save(any());
+	}
+
+	@Test
+	void connect_withAGitLabSubgroupOwner_isAccepted() {
+		GitOAuthSession session = GitOAuthSession.builder().state("s2").userId("u1").projectId("p1")
+				.provider("gitlab").status(GitOAuthSession.Status.AUTHORIZED).token("tok").build();
+		when(sessions.findById("s2")).thenReturn(Optional.of(session));
+
+		Project saved = git.connect("p1", "gitlab", "group/sub", List.of("api"), "s2", lead);
+
+		assertThat(saved.getGit().getOwner()).isEqualTo("group/sub");
+	}
+
+	@Test
+	void connectToken_takesTheProviderFromTheHostNotThePath() {
+		Project saved = git.connectToken("p1", List.of(
+				"https://github.com/acme/app",
+				"https://github.com/acme/gitlab-mirror",
+				"https://gitlab.com@github.com/acme/bitbucket-tools"), "ghp-x", lead);
+
+		assertThat(saved.allRepos()).extracting(Project.Git::getProvider).containsOnly("github");
+	}
+
+	@Test
+	void connectToken_withAnUnsafeRepoName_isABadRequest() {
+		assertThatThrownBy(() -> git.connectToken("p1", List.of("https://bitbucket.org/ws/neu?"), "x", lead))
+				.isInstanceOf(ApiException.class)
+				.hasMessageContaining("error.git.invalidRepo");
+		verify(projects, never()).save(any());
+	}
+
+	@Test
+	void connectToken_onASelfHostedInstance_neverSendsTheTokenToACloudApi() {
+		Project saved = git.connectToken("p1", List.of(
+				"https://gitlab.firma.de/team/api",
+				"https://gitlab.firma.de/team/web"), "glpat-x", lead);
+
+		assertThat(saved.allRepos()).hasSize(2);
+		verify(api, never()).registerWebhook(anyString(), anyString(), anyString(), anyString(), anyString(),
+				anyString());
+	}
+
+	@Test
+	void connectToken_onTheCloudHost_registersTheWebhooks() {
+		git.connectToken("p1", List.of("https://github.com/acme/api", "https://www.github.com/acme/web"),
+				"ghp-x", lead);
+
+		verify(api, times(2)).registerWebhook(eq("github"), eq("ghp-x"), eq("acme"), anyString(), anyString(),
+				anyString());
 	}
 }

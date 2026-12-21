@@ -107,7 +107,7 @@ public class GitController {
 	 * same owner ({@code repos}); both may be sent and are merged.
 	 */
 	public record ConnectRequest(@NotBlank String provider, @NotBlank String owner, String repo,
-			List<String> repos, String state) {
+			@Size(max = GitService.MAX_REPOS_PER_CONNECT) List<String> repos, String state) {
 
 		List<String> allRepos() {
 			return merged(repo, repos);
@@ -121,7 +121,8 @@ public class GitController {
 	}
 
 	/** One URL ({@code repoUrl}) or several on the same host ({@code repoUrls}), one token for all. */
-	public record ConnectTokenRequest(String repoUrl, List<String> repoUrls, @NotBlank String token) {
+	public record ConnectTokenRequest(String repoUrl,
+			@Size(max = GitService.MAX_REPOS_PER_CONNECT) List<String> repoUrls, @NotBlank String token) {
 
 		List<String> allRepoUrls() {
 			return merged(repoUrl, repoUrls);
