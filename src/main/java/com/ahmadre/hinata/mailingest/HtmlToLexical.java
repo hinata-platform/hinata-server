@@ -1132,7 +1132,8 @@ final class HtmlToLexical {
 				ArrayNode holder = nodes.array();
 				holder.add(list(sub, itemCtx, indent + 1));
 				ObjectNode holderItem = nodes.element("listitem", holder, indent);
-				holderItem.put("value", value++);
+				// Since Lexical 0.54 the holder of a nested list uses up no number.
+				holderItem.put("value", value);
 				items.add(holderItem);
 			}
 		}
@@ -1166,9 +1167,7 @@ final class HtmlToLexical {
 		if (text.startsWith("\n")) text = text.substring(1);
 		if (text.endsWith("\n")) text = text.substring(0, text.length() - 1);
 		if (blank(text)) return;
-		ArrayNode children = nodes.array();
-		children.add(nodes.text(text, 0));
-		ObjectNode code = nodes.element("code", children, 0);
+		ObjectNode code = nodes.element("code", nodes.codeContent(text), 0);
 		code.put("language", "");
 		out.blocks.add(code);
 	}

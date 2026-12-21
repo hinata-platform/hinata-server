@@ -6,7 +6,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 /**
- * Builds Lexical nodes in the shapes upstream Lexical 0.48 writes, in canonical field order. Every
+ * Builds Lexical nodes in the shapes upstream Lexical 0.54 writes, in canonical field order. Every
  * converter that produces a document goes through here, so a paragraph from markdown and one from
  * an HTML mail are the same paragraph.
  */
@@ -103,6 +103,38 @@ public final class LexicalNodes {
 		ArrayNode children = array();
 		children.add(text(value, format));
 		return children;
+	}
+
+	/**
+	 * The children of a code block holding [content], in the shape Lexical 0.54 writes: one text
+	 * node per run, a {@code linebreak} node per newline and a {@code tab} node per tab. A text
+	 * node never holds a newline, inside a code block or anywhere else.
+	 */
+	public ArrayNode codeContent(String content) {
+		ArrayNode children = array();
+		StringBuilder run = new StringBuilder();
+		for (int i = 0; i < content.length(); i++) {
+			char c = content.charAt(i);
+			if (c != '\n' && c != '\t') {
+				run.append(c);
+				continue;
+			}
+			if (!run.isEmpty()) {
+				children.add(text(run.toString(), 0));
+				run.setLength(0);
+			}
+			children.add(c == '\n' ? simple("linebreak") : tab());
+		}
+		if (!run.isEmpty()) children.add(text(run.toString(), 0));
+		return children;
+	}
+
+	/** A tab: a text node of its own type whose detail marks it unmergeable. */
+	public ObjectNode tab() {
+		ObjectNode node = text("\t", 0);
+		node.put("detail", 2);
+		node.put("type", "tab");
+		return node;
 	}
 
 	/** A childless node such as {@code linebreak} or {@code horizontalrule}. */

@@ -139,6 +139,30 @@ class LexicalToMarkdownTest {
 	}
 
 	@Test
+	void aCodeBlockStoredBeforeLexical054StillExportsItsLines() throws Exception {
+		// Documents written before the 0.54 converter hold the whole block in one
+		// text node with the newlines inside; the database still has them.
+		JsonNode stored = mapper.readTree("""
+				{"root":{"children":[{"children":[{"detail":0,"format":0,"mode":"normal",
+				"style":"","text":"a\\n\\tb","type":"text","version":1}],"direction":null,
+				"format":"","indent":0,"type":"code","version":1,"language":"sh"}],
+				"direction":null,"format":"","indent":0,"type":"root","version":1}}""");
+
+		assertThat(LexicalToMarkdown.convert(stored)).isEqualTo("```sh\na\n\tb\n```");
+	}
+
+	@Test
+	void aCodeBlockWithTabsAndEmptyLinesIsAFixedPoint() {
+		isFixedPoint("```\na\tb\n\n\tc\n```");
+	}
+
+	@Test
+	void anOrderedListWithANestedListKeepsItsNumbers() {
+		assertThat(md("1. eins\n   1. a\n   2. b\n2. zwei"))
+				.isEqualTo("1. eins\n    1. a\n    2. b\n2. zwei");
+	}
+
+	@Test
 	void aCodeBlockContainingAFenceGetsALongerFence() {
 		String source = "````\n```\nnicht das Ende\n```\n````";
 
