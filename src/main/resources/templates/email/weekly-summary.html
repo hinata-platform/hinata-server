@@ -4,6 +4,10 @@
   is the only place the design system spends its whole vocabulary: metric tiles,
   a sprint card with a progress bar, contributor rows, and the week ahead.
 
+  Every tile, row and card is a link into the app (an `a.hn-link` around the
+  content, so the look stays the content's own). The links are built per
+  recipient in WeeklyDigestJob, like the button's.
+
   Model is built by WeeklyDigestJob and reaches Thymeleaf as flat map keys; see
   NotificationService#notifyWeeklySummary for the CTA injection.
 */-->
@@ -29,39 +33,45 @@
   <!--/* ---- the week behind ------------------------------------------------ */-->
   <th:block th:replace="~{email/_layout :: sectionLabel(#{email.weekly.behind})}"/>
 
-  <!--/* Three metric tiles. Fixed 33% cells rather than a flex row, and each cell
-       is switched to display:block under 620px by the .hn-stat breakpoint. */-->
+  <!--/* Three metric tiles. Fixed 33% cells rather than a flex row; under 620px
+       the .hn-stat breakpoint only tightens them, they stay in one row. */-->
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 4px 0">
     <tr>
       <td class="hn-stat" width="33.33%" style="padding:0 5px 0 0;vertical-align:top">
+        <a class="hn-link" th:href="${summaryLink}" href="#" style="display:block;color:inherit;text-decoration:none">
         <div class="hn-panel"
              style="background:#FAF9F6;border:1px solid #E7E5DE;border-radius:12px;padding:15px 16px">
-          <div style="font-family:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
+          <div class="hn-stat-num" style="font-family:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
                       font-size:29px;font-weight:600;line-height:1;color:#2FA06E" th:text="${completed}">12</div>
-          <div class="hn-faint"
+          <div class="hn-faint hn-stat-label"
                style="font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:12px;
                       line-height:1.4;color:#9A99B0;margin-top:6px" th:text="#{email.weekly.completed}">Completed</div>
         </div>
+        </a>
       </td>
       <td class="hn-stat" width="33.33%" style="padding:0 5px;vertical-align:top">
+        <a class="hn-link" th:href="${summaryLink}" href="#" style="display:block;color:inherit;text-decoration:none">
         <div class="hn-panel"
              style="background:#FAF9F6;border:1px solid #E7E5DE;border-radius:12px;padding:15px 16px">
-          <div style="font-family:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
+          <div class="hn-stat-num" style="font-family:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
                       font-size:29px;font-weight:600;line-height:1;color:#5B86D6" th:text="${created}">8</div>
-          <div class="hn-faint"
+          <div class="hn-faint hn-stat-label"
                style="font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:12px;
                       line-height:1.4;color:#9A99B0;margin-top:6px" th:text="#{email.weekly.created}">Created</div>
         </div>
+        </a>
       </td>
       <td class="hn-stat" width="33.33%" style="padding:0 0 0 5px;vertical-align:top">
+        <a class="hn-link" th:href="${focusLink}" href="#" style="display:block;color:inherit;text-decoration:none">
         <div class="hn-panel"
              style="background:#FAF9F6;border:1px solid #E7E5DE;border-radius:12px;padding:15px 16px">
-          <div style="font-family:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
+          <div class="hn-stat-num" style="font-family:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
                       font-size:29px;font-weight:600;line-height:1;color:#B9831F" th:text="${focusLabel}">3h</div>
-          <div class="hn-faint"
+          <div class="hn-faint hn-stat-label"
                style="font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:12px;
                       line-height:1.4;color:#9A99B0;margin-top:6px" th:text="#{email.weekly.focus}">Focus time</div>
         </div>
+        </a>
       </td>
     </tr>
   </table>
@@ -72,6 +82,7 @@
     <tr>
       <td class="hn-accent"
           style="background:#F3E9D2;border:1px solid #E4CE96;border-radius:12px;padding:15px 18px">
+        <a class="hn-link" th:href="${sprint.link}" href="#" style="display:block;color:inherit;text-decoration:none">
         <div class="hn-eyebrow"
              style="font-family:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;font-size:10.5px;
                     font-weight:600;letter-spacing:1.2px;text-transform:uppercase;color:#B9831F;margin:0 0 6px 0"
@@ -96,6 +107,7 @@
           <span th:if="${sprint.days > 0}" th:text="#{email.weekly.sprintDay(${sprint.day}, ${sprint.days})} + ' · '">Day 3 of 10 · </span>
           <span th:text="#{email.weekly.sprintIssues(${sprint.issuesDone}, ${sprint.issuesTotal})}">6 of 14 issues done</span>
         </div>
+        </a>
       </td>
     </tr>
   </table>
@@ -107,6 +119,7 @@
       <tr th:each="c, s : ${contributors}">
         <td class="hn-sep" th:styleappend="${s.last} ? ';border-bottom:0' : ''"
             style="padding:9px 0;border-bottom:1px solid #EFEDE6">
+          <a class="hn-link" th:href="${c.link}" href="#" style="display:block;color:inherit;text-decoration:none">
           <table role="presentation" cellpadding="0" cellspacing="0" border="0">
             <tr>
               <td width="30" bgcolor="#2D2B55" align="center"
@@ -118,12 +131,14 @@
                          font-size:14.5px;font-weight:600;color:#23223F" th:text="${c.displayName}">Alex Beck</td>
             </tr>
           </table>
+          </a>
         </td>
         <td class="hn-faint hn-sep" align="right"
             th:styleappend="${s.last} ? ';border-bottom:0' : ''"
             style="padding:9px 0;border-bottom:1px solid #EFEDE6;white-space:nowrap;
                    font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:13px;color:#9A99B0">
-          <span th:text="${c.completed} + ' ' + #{email.weekly.contributorDone}">5 done</span>
+          <a class="hn-link" th:href="${c.link}" href="#" style="display:block;color:inherit;text-decoration:none"
+             th:text="${c.completed} + ' ' + #{email.weekly.contributorDone}">5 done</a>
         </td>
       </tr>
     </table>
@@ -136,12 +151,14 @@
       <tr th:each="h, s : ${highlights}">
         <td class="hn-sep" th:styleappend="${s.last} ? ';border-bottom:0' : ''"
             style="padding:9px 0;border-bottom:1px solid #EFEDE6">
+          <a class="hn-link" th:href="${h.link}" href="#" style="display:block;color:inherit;text-decoration:none">
           <span class="hn-mono"
                 style="font-family:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;font-size:11.5px;
                        font-weight:600;color:#B9831F" th:text="${h.readableId}">ACME-42</span>
           <span class="hn-ink"
                 style="font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:14.5px;
                        color:#23223F;padding-left:9px" th:text="${h.title}">Ship the thing</span>
+          </a>
         </td>
       </tr>
     </table>
@@ -180,6 +197,7 @@
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
             <tr>
               <td style="vertical-align:middle">
+                <a class="hn-link" th:href="${t.link}" href="#" style="display:block;color:inherit;text-decoration:none">
                 <div class="hn-faint"
                      style="font-family:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
                             font-size:11px;font-weight:600;color:#9A99B0" th:text="${t.readableId}">ACME-51</div>
@@ -187,14 +205,18 @@
                      style="font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:14.5px;
                             line-height:1.4;color:#23223F;margin-top:2px"
                      dir="auto" th:text="${t.title}">Review the pull request</div>
+                </a>
               </td>
               <td align="right" style="vertical-align:middle;white-space:nowrap;padding-left:10px">
                 <!--/* styleappend, not style: th:style replaces the whole attribute
                      and the date would lose its mono face along with it. */-->
-                <span th:if="${t.due != null}" th:class="${t.overdue} ? 'hn-danger-ink' : 'hn-faint'"
+                <a th:if="${t.due != null}" class="hn-link" th:href="${t.link}" href="#"
+                   style="display:block;color:inherit;text-decoration:none">
+                <span th:class="${t.overdue} ? 'hn-danger-ink' : 'hn-faint'"
                       th:styleappend="${t.overdue} ? ';color:#C0392B' : ''"
                       style="font-family:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
                              font-size:12px;font-weight:600;color:#9A99B0" th:text="${t.due}">Jul 9</span>
+                </a>
               </td>
             </tr>
           </table>
@@ -202,10 +224,10 @@
       </tr>
     </table>
 
-    <div th:if="${upcomingTotal > upcomingShown}" class="hn-faint"
-         style="font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:12.5px;
-                color:#9A99B0;margin:2px 0 0 2px"
-         th:text="#{email.weekly.more(${upcomingTotal - upcomingShown})}">3 more in the app</div>
+    <a th:if="${upcomingTotal > upcomingShown}" class="hn-link hn-faint" th:href="${moreLink}" href="#"
+       style="display:block;text-decoration:none;font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;
+              font-size:12.5px;color:#9A99B0;margin:2px 0 0 2px"
+       th:text="#{email.weekly.more(${upcomingTotal - upcomingShown})}">3 more in the app</a>
   </th:block>
 
   <th:block th:replace="~{email/_layout :: cta(${ctaLink}, #{email.weekly.cta})}"/>

@@ -39,6 +39,7 @@ public class WeeklyDigestJob {
 	private final WeeklySummaryService weeklySummary;
 	private final NotificationService notificationService;
 	private final com.ahmadre.hinata.common.UserWords words;
+	private final GatewayService gateway;
 
 	@Scheduled(cron = "0 0 7 * * MON")
 	public void send() {
@@ -80,6 +81,9 @@ public class WeeklyDigestJob {
 		model.put("completed", s.team().completed());
 		model.put("created", s.team().created());
 		model.put("focusLabel", focusLabel(s.team().focusMinutes()));
+		model.put("summaryLink", link("/weekly-summary"));
+		model.put("focusLink", link("/time"));
+		model.put("moreLink", link("/weekly-summary"));
 
 		List<Map<String, Object>> contributors = new ArrayList<>();
 		s.team().contributors().stream().limit(MAIL_CONTRIBUTORS).forEach(c -> {
@@ -87,6 +91,7 @@ public class WeeklyDigestJob {
 			m.put("displayName", c.displayName());
 			m.put("initials", initials(c.displayName()));
 			m.put("completed", c.completed());
+			m.put("link", c.userId() != null ? link("/people/" + c.userId()) : null);
 			contributors.add(m);
 		});
 		model.put("contributors", contributors);
@@ -96,6 +101,7 @@ public class WeeklyDigestJob {
 			Map<String, Object> m = new HashMap<>();
 			m.put("readableId", h.getReadableId());
 			m.put("title", h.getTitle());
+			m.put("link", link("/issues/" + h.getReadableId()));
 			highlights.add(m);
 		}
 		model.put("highlights", highlights);
@@ -108,6 +114,7 @@ public class WeeklyDigestJob {
 			m.put("days", sp.days());
 			m.put("issuesDone", sp.issuesDone());
 			m.put("issuesTotal", sp.issuesTotal());
+			m.put("link", sp.boardId() != null ? link("/board/" + sp.boardId()) : link("/weekly-summary"));
 			model.put("sprint", m);
 		} else {
 			model.put("sprint", null);
@@ -120,6 +127,7 @@ public class WeeklyDigestJob {
 			Map<String, Object> m = new HashMap<>();
 			m.put("readableId", t.getReadableId());
 			m.put("title", t.getTitle());
+			m.put("link", link("/issues/" + t.getReadableId()));
 			m.put("due", t.getDueDate() != null ? t.getDueDate().format(dayFmt) : null);
 			m.put("overdue", overdue);
 			upcoming.add(m);
@@ -129,6 +137,14 @@ public class WeeklyDigestJob {
 		model.put("upcomingShown", s.upcoming().items().size());
 		model.put("overdueCount", s.upcoming().overdue());
 		return model;
+	}
+
+	/**
+	 * A signed link into the app for one entry of the mail, the same kind the
+	 * button gets: every tile, row and card opens what it shows.
+	 */
+	private String link(String path) {
+		return gateway.relayLink(path, null);
 	}
 
 	/** "3h 20m" / "45m" / "0m" from a minute count. */

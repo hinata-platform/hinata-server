@@ -30,9 +30,9 @@
       <td class="hn-stat" width="33.33%" style="padding:0 5px 0 0;vertical-align:top">
         <div class="hn-panel"
              style="background:#FAF9F6;border:1px solid #E7E5DE;border-radius:12px;padding:15px 16px">
-          <div style="font-family:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
+          <div class="hn-stat-num" style="font-family:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
                       font-size:29px;font-weight:600;line-height:1;color:#23223F" th:text="${total}">32:15</div>
-          <div class="hn-faint"
+          <div class="hn-faint hn-stat-label"
                style="font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:12px;
                       line-height:1.4;color:#9A99B0;margin-top:6px" th:text="#{email.timeReport.total}">Hours</div>
         </div>
@@ -40,9 +40,9 @@
       <td class="hn-stat" width="33.33%" style="padding:0 5px;vertical-align:top">
         <div class="hn-panel"
              style="background:#FAF9F6;border:1px solid #E7E5DE;border-radius:12px;padding:15px 16px">
-          <div style="font-family:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
+          <div class="hn-stat-num" style="font-family:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
                       font-size:29px;font-weight:600;line-height:1;color:#946A16" th:text="${billable}">20:00</div>
-          <div class="hn-faint"
+          <div class="hn-faint hn-stat-label"
                style="font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:12px;
                       line-height:1.4;color:#9A99B0;margin-top:6px" th:text="#{email.timeReport.billable}">Billable</div>
         </div>
@@ -50,9 +50,9 @@
       <td class="hn-stat" width="33.33%" style="padding:0 0 0 5px;vertical-align:top">
         <div class="hn-panel"
              style="background:#FAF9F6;border:1px solid #E7E5DE;border-radius:12px;padding:15px 16px">
-          <div style="font-family:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
+          <div class="hn-stat-num" style="font-family:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,Consolas,monospace;
                       font-size:29px;font-weight:600;line-height:1;color:#5B86D6" th:text="${entries}">41</div>
-          <div class="hn-faint"
+          <div class="hn-faint hn-stat-label"
                style="font-family:system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:12px;
                       line-height:1.4;color:#9A99B0;margin-top:6px" th:text="#{email.timeReport.entries}">Entries</div>
         </div>

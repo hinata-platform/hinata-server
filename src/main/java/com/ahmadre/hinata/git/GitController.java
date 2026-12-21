@@ -102,22 +102,47 @@ public class GitController {
 		return git.repos(id, provider, owner, q, state, currentUser.require());
 	}
 
-	public record ConnectRequest(@NotBlank String provider, @NotBlank String owner, @NotBlank String repo,
-			String state) {
+	/**
+	 * One repo ({@code repo}, the original single-select shape) or several of the
+	 * same owner ({@code repos}); both may be sent and are merged.
+	 */
+	public record ConnectRequest(@NotBlank String provider, @NotBlank String owner, String repo,
+			@Size(max = GitService.MAX_REPOS_PER_CONNECT) List<String> repos, String state) {
+
+		List<String> allRepos() {
+			return merged(repo, repos);
+		}
 	}
 
 	@PostMapping("/projects/{id}/git/connect")
 	public Project connect(@PathVariable String id, @RequestBody @Valid ConnectRequest request) {
-		return git.connect(id, request.provider(), request.owner(), request.repo(), request.state(),
+		return git.connect(id, request.provider(), request.owner(), request.allRepos(), request.state(),
 				currentUser.require());
 	}
 
-	public record ConnectTokenRequest(@NotBlank String repoUrl, @NotBlank String token) {
+	/** One URL ({@code repoUrl}) or several on the same host ({@code repoUrls}), one token for all. */
+	public record ConnectTokenRequest(String repoUrl,
+			@Size(max = GitService.MAX_REPOS_PER_CONNECT) List<String> repoUrls, @NotBlank String token) {
+
+		List<String> allRepoUrls() {
+			return merged(repoUrl, repoUrls);
+		}
 	}
 
 	@PostMapping("/projects/{id}/git/connect-token")
 	public Project connectToken(@PathVariable String id, @RequestBody @Valid ConnectTokenRequest request) {
-		return git.connectToken(id, request.repoUrl(), request.token(), currentUser.require());
+		return git.connectToken(id, request.allRepoUrls(), request.token(), currentUser.require());
+	}
+
+	private static List<String> merged(String single, List<String> many) {
+		List<String> all = new java.util.ArrayList<>();
+		if (single != null) {
+			all.add(single);
+		}
+		if (many != null) {
+			all.addAll(many);
+		}
+		return all;
 	}
 
 	@DeleteMapping("/projects/{id}/git")

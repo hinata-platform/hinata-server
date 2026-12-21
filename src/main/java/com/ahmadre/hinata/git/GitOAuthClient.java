@@ -404,9 +404,9 @@ public class GitOAuthClient {
 			return;
 		}
 		String url = switch (provider) {
-			case "github" -> GH_API + "/repos/" + owner + "/" + repo + "/hooks/" + hookId;
+			case "github" -> GH_API + "/repos/" + enc(owner) + "/" + enc(repo) + "/hooks/" + enc(hookId);
 			case "gitlab" -> GL_API + "/projects/" + enc(owner + "/" + repo) + "/hooks/" + hookId;
-			case "bitbucket" -> BB_API + "/repositories/" + owner + "/" + repo + "/hooks/" + enc(hookId);
+			case "bitbucket" -> BB_API + "/repositories/" + enc(owner) + "/" + enc(repo) + "/hooks/" + enc(hookId);
 			default -> null;
 		};
 		if (url == null) {
@@ -440,7 +440,7 @@ public class GitOAuthClient {
 		events.add("pull_request");
 		events.add("workflow_run");
 		body.set("config", cfg);
-		JsonNode resp = postJson(GH_API + "/repos/" + owner + "/" + repo + "/hooks", token, body);
+		JsonNode resp = postJson(GH_API + "/repos/" + enc(owner) + "/" + enc(repo) + "/hooks", token, body);
 		return resp.path("id").asText(null);
 	}
 
@@ -469,7 +469,7 @@ public class GitOAuthClient {
 		events.add("pullrequest:updated");
 		events.add("pullrequest:fulfilled");
 		events.add("pullrequest:rejected");
-		JsonNode resp = postJson(BB_API + "/repositories/" + owner + "/" + repo + "/hooks", token, body);
+		JsonNode resp = postJson(BB_API + "/repositories/" + enc(owner) + "/" + enc(repo) + "/hooks", token, body);
 		return resp.path("uuid").asText(null);
 	}
 

@@ -54,11 +54,21 @@
     table { border-collapse: separate; border-spacing: 0; }
     img { border: 0; line-height: 100%; outline: none; text-decoration: none; -ms-interpolation-mode: bicubic; }
     .hn-btn a { mso-padding-alt: 14px 32px; }
+    /* Whole rows and tiles are links into the app. They keep the look of the
+       content they wrap: no underline, no client link blue. */
+    a.hn-link { color: inherit; text-decoration: none; display: block; }
 
     @media (max-width: 620px) {
       .hn-pad  { padding: 24px 20px 26px 20px !important; }
       .hn-h1   { font-size: 22px !important; }
-      .hn-stat { display: block !important; width: 100% !important; padding: 0 0 8px 0 !important; }
+      /* Figure tiles stay side by side on a phone, as the app shows them; they
+         only get tighter. Stacking them turned three numbers into a screenful. */
+      .hn-stat .hn-panel { padding: 11px 10px !important; }
+      .hn-stat-num   { font-size: 19px !important; white-space: nowrap; }
+      /* The band image scales with the card; the cell's fixed height must not
+         leave an empty navy strip under it. */
+      .hn-band       { height: auto !important; }
+      .hn-stat-label { font-size: 11px !important; }
     }
 
     /* Honoured by Apple Mail, Outlook for Mac/iOS and Thunderbird. Gmail applies
@@ -108,9 +118,12 @@
       <td align="center" style="padding:28px 12px 40px 12px">
         <!--/* The inline border-collapse repeats the stylesheet on purpose: this
              is the one table whose cell carries the card's rounded border, and
-             Gmail strips <style> in some contexts. */-->
+             Gmail strips <style> in some contexts. The width is fluid up to
+             600px: a fixed 600px card ran past the edge of a phone screen in
+             clients that do not shrink the mail to fit. Outlook's Word engine
+             reads only the width attribute and keeps 600. */-->
         <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0"
-               style="width:600px;max-width:600px;border-collapse:separate;border-spacing:0">
+               style="width:100%;max-width:600px;border-collapse:separate;border-spacing:0">
 
           <!--/* ---- card --------------------------------------------------- */-->
           <tr>
@@ -132,7 +145,7 @@
                    disappear. */-->
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                 <tr>
-                  <td bgcolor="#211F3D" th:align="${locale == 'ar'} ? 'right' : 'left'" align="left"
+                  <td class="hn-band" bgcolor="#211F3D" th:align="${locale == 'ar'} ? 'right' : 'left'" align="left"
                       th:style="'background:#211F3D;line-height:0;font-size:0;height:' + ${mastheadHeight} + 'px'"
                       style="background:#211F3D;line-height:0;font-size:0;height:118px">
                     <img th:src="${mastheadSrc}" src="masthead.jpg" width="600"
