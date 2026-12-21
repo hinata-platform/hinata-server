@@ -121,8 +121,12 @@ public class GitController {
 	}
 
 	/** One URL ({@code repoUrl}) or several on the same host ({@code repoUrls}), one token for all. */
-	public record ConnectTokenRequest(String repoUrl,
-			@Size(max = GitService.MAX_REPOS_PER_CONNECT) List<String> repoUrls, @NotBlank String token) {
+	public record ConnectTokenRequest(@Size(max = MAX_URL_LENGTH) String repoUrl,
+			@Size(max = GitService.MAX_REPOS_PER_CONNECT) List<@Size(max = MAX_URL_LENGTH) String> repoUrls,
+			@NotBlank String token) {
+
+		/** Longer than any real repository URL. */
+		static final int MAX_URL_LENGTH = 2048;
 
 		List<String> allRepoUrls() {
 			return merged(repoUrl, repoUrls);

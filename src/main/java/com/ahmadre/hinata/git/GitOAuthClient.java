@@ -11,12 +11,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -26,6 +28,13 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Real provider API client for the OAuth flow — no emulation. Exchanges the
@@ -46,6 +55,16 @@ public class GitOAuthClient {
 	private static final String GL_API = "https://gitlab.com/api/v4";
 	private static final String BB_API = "https://api.bitbucket.org/2.0";
 	private static final String ACCEPT = "Accept";
+
+	/** The hosts of the public APIs, the only ones {@link #http} talks to. */
+	private static final Set<String> CLOUD_API_HOSTS = Set.of(
+			"api.github.com", "github.com", "gitlab.com", "api.bitbucket.org", "bitbucket.org");
+
+	/** Longest response body read from any provider; listing 100 repos stays far below it. */
+	static final int MAX_BODY_BYTES = 8 * 1024 * 1024;
+
+	/** Extra time a whole exchange, body included, may take beyond the request's own timeout. */
+	private static final Duration BODY_GRACE = Duration.ofSeconds(10);
 	private static final String APPLICATION_JSON = "application/json";
 
 	/** Canonical GitHub-linguist colours for the few languages worth a dot. */
@@ -81,9 +100,6 @@ public class GitOAuthClient {
 			.connectTimeout(Duration.ofSeconds(8))
 			.build();
 
-	/** The hosts of the public APIs, the only ones {@link #http} talks to. */
-	private static final java.util.Set<String> CLOUD_API_HOSTS = java.util.Set.of(
-			"api.github.com", "github.com", "gitlab.com", "api.bitbucket.org", "bitbucket.org");
 
 	// ─────────────────────────── code → token ───────────────────────────
 
@@ -526,10 +542,10 @@ public class GitOAuthClient {
 	/**
 	 * The REST base a connection's calls go to: the provider's public API, or the
 	 * API of the self-hosted server in {@code apiHost}. That host is checked
-	 * against the approved list again on every call, so taking a server off the
-	 * list stops the calls to it at once.
+	 * against the approved list on every call, so a server taken off the list
+	 * (which applies from the next restart) gets no further calls.
 	 */
-	private String apiBase(String provider, String apiHost) {
+	String apiBase(String provider, String apiHost) {
 		if (apiHost == null || apiHost.isBlank()) {
 			return switch (provider) {
 				case "github" -> GH_API;
@@ -538,7 +554,7 @@ public class GitOAuthClient {
 				default -> throw ApiException.badRequest("error.git.unknownProvider", provider);
 			};
 		}
-		if (!provider.equals(selfHostedHosts.providerFor(apiHost).orElse(null))) {
+		if (!selfHostedHosts.isApproved(provider, apiHost)) {
 			throw ApiException.badRequest("error.git.hostNotAllowed", apiHost);
 		}
 		return SelfHostedGitHosts.apiBase(provider, apiHost);
@@ -579,17 +595,78 @@ public class GitOAuthClient {
 				.build());
 	}
 
+	/**
+	 * Sends a request and reads its body as text. The request's timeout only
+	 * covers the wait for the headers, so the whole exchange gets its own limit,
+	 * and a body larger than {@link #MAX_BODY_BYTES} is refused.
+	 */
 	private HttpResponse<String> send(HttpRequest request) {
 		HttpClient client = CLOUD_API_HOSTS.contains(request.uri().getHost()) ? http : selfHostedHttp;
+		Duration limit = request.timeout().orElse(Duration.ofSeconds(15)).plus(BODY_GRACE);
+		CompletableFuture<HttpResponse<String>> exchange =
+				client.sendAsync(request, info -> new LimitedStringBody(MAX_BODY_BYTES));
 		try {
-			return client.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-		}
-		catch (IOException e) {
-			throw ApiException.badRequest("error.git.apiFailed");
+			return exchange.get(limit.toMillis(), TimeUnit.MILLISECONDS);
 		}
 		catch (InterruptedException e) {
+			exchange.cancel(true);
 			Thread.currentThread().interrupt();
 			throw ApiException.badRequest("error.git.apiFailed");
+		}
+		catch (ExecutionException | TimeoutException e) {
+			exchange.cancel(true);
+			throw ApiException.badRequest("error.git.apiFailed");
+		}
+	}
+
+	/** Collects a UTF-8 body and gives up once it grows past {@code max} bytes. */
+	static final class LimitedStringBody implements HttpResponse.BodySubscriber<String> {
+
+		private final int max;
+		private final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		private final CompletableFuture<String> result = new CompletableFuture<>();
+		private Flow.Subscription subscription;
+
+		LimitedStringBody(int max) {
+			this.max = max;
+		}
+
+		@Override
+		public CompletionStage<String> getBody() {
+			return result;
+		}
+
+		@Override
+		public void onSubscribe(Flow.Subscription subscription) {
+			this.subscription = subscription;
+			subscription.request(Long.MAX_VALUE);
+		}
+
+		@Override
+		public void onNext(List<ByteBuffer> items) {
+			if (result.isDone()) {
+				return;
+			}
+			for (ByteBuffer item : items) {
+				if (bytes.size() + item.remaining() > max) {
+					subscription.cancel();
+					result.completeExceptionally(new IOException("response body larger than " + max + " bytes"));
+					return;
+				}
+				byte[] chunk = new byte[item.remaining()];
+				item.get(chunk);
+				bytes.writeBytes(chunk);
+			}
+		}
+
+		@Override
+		public void onError(Throwable error) {
+			result.completeExceptionally(error);
+		}
+
+		@Override
+		public void onComplete() {
+			result.complete(bytes.toString(StandardCharsets.UTF_8));
 		}
 	}
 

@@ -289,7 +289,8 @@ public class Project {
 		@Field("encryptedToken")
 		@EncryptedField("git.token")
 		private String token;
-		/** Provider webhook id, kept so the hook can be removed on disconnect. */
+		/** Provider webhook id, kept so the hook can be removed on disconnect. Never sent to clients. */
+		@JsonIgnore
 		private String webhookId;
 		/** Webhook signing secret, encrypted at rest by OpenFLE. Never sent to clients. */
 		@JsonIgnore

@@ -58,6 +58,7 @@ public class GitWebhookService {
 	private final GitOAuthClient api;
 	private final GitCommitLedger ledger;
 	private final UserRepository users;
+	private final SelfHostedGitHosts selfHostedHosts;
 	// Self-contained mapper (the app registers no ObjectMapper bean to inject).
 	private final ObjectMapper mapper = new ObjectMapper();
 
@@ -176,7 +177,7 @@ public class GitWebhookService {
 		if (or == null) {
 			return;
 		}
-		Matched m = resolve("gitlab", or[0], or[1], g -> token != null && token.equals(secret(g)));
+		Matched m = resolve("gitlab", or[0], or[1], g -> constantEquals(secret(g), token));
 		if (m == null) {
 			return;
 		}
@@ -262,7 +263,7 @@ public class GitWebhookService {
 		if (or == null) {
 			return;
 		}
-		Matched m = resolve("bitbucket", or[0], or[1], g -> secretParam != null && secretParam.equals(secret(g)));
+		Matched m = resolve("bitbucket", or[0], or[1], g -> constantEquals(secret(g), secretParam));
 		if (m == null) {
 			return;
 		}
@@ -362,7 +363,14 @@ public class GitWebhookService {
 		}
 		String first = firstLine(message);
 		// Push payloads don't include per-commit line counts, so fetch them from
-		// the provider API (best-effort: zeros when unavailable).
+		// the provider API (best-effort: zeros when unavailable). A redelivered
+		// commit is on its issues already and costs no second call.
+		boolean known = keys.stream().allMatch(key -> devInfos.findByIssueKeyIgnoreCase(key)
+				.map(dev -> dev.getCommits().stream().anyMatch(c -> sha.equals(c.getSha())))
+				.orElse(false));
+		if (known) {
+			return;
+		}
 		GitOAuthClient.CommitStats stats = commitStats(m.repo(), sha);
 		for (String key : keys) {
 			upsert(m, key, dev -> {
@@ -527,7 +535,9 @@ public class GitWebhookService {
 		}
 		for (Project p : candidates) {
 			for (Project.Git g : p.allRepos()) {
-				if (repoMatches(g, provider, owner, repo) && verifier.test(g)) {
+				// A self-hosted server taken off the approved list no longer moves issues either.
+				if (repoMatches(g, provider, owner, repo) && selfHostedHosts.isApproved(g.getProvider(), g.getApiHost())
+						&& verifier.test(g)) {
 					return new Matched(p, g);
 				}
 			}
@@ -674,6 +684,6 @@ public class GitWebhookService {
 	}
 
 	private static boolean constantEquals(String a, String b) {
-		return MessageDigest.isEqual(a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
+		return a != null && b != null && MessageDigest.isEqual(a.getBytes(StandardCharsets.UTF_8), b.getBytes(StandardCharsets.UTF_8));
 	}
 }

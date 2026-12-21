@@ -39,11 +39,11 @@ class SelfHostedGitHostsTest {
 	}
 
 	@Test
-	void aWildcardCoversSubdomainsButNotTheDomainItself() {
+	void aWildcardCoversDirectSubdomainsButNotTheDomainItself() {
 		SelfHostedGitHosts hosts = new SelfHostedGitHosts(List.of("gitlab=*.firma.de"));
 
 		assertThat(hosts.providerFor("git.firma.de")).contains("gitlab");
-		assertThat(hosts.providerFor("a.b.firma.de")).contains("gitlab");
+		assertThat(hosts.providerFor("a.b.firma.de")).isEmpty();
 		assertThat(hosts.providerFor("firma.de")).isEmpty();
 		assertThat(hosts.providerFor("evilfirma.de")).isEmpty();
 		assertThat(hosts.providerFor("git.firma.de:8443")).isEmpty();
@@ -63,12 +63,46 @@ class SelfHostedGitHostsTest {
 	@Test
 	void aMalformedEntryStopsTheServerWithItsName() {
 		for (String entry : List.of("gitlab.firma.de", "bitbucket=git.firma.de", "gitlab=https://git.firma.de",
-				"gitlab=git.firma.de/path", "gitlab=*", "gitlab=github.com", "github=gitlab.com", "gitlab=")) {
+				"gitlab=git.firma.de/path", "gitlab=*", "gitlab=github.com", "github=gitlab.com", "gitlab=",
+				"gitlab=*.firma.de:8443", "gitlab=git.firma.de:99999", "gitlab=git.firma.de:0", "github=api.github.com",
+				"gitlab=*.gitlab.com", "gitlab=*.com", "gitlab=" + "a.".repeat(200) + "de")) {
 			assertThatThrownBy(() -> new SelfHostedGitHosts(List.of(entry)))
 					.as(entry)
 					.isInstanceOf(IllegalStateException.class)
 					.hasMessageContaining("HINATA_GIT_SELF_HOSTED_HOSTS");
 		}
+	}
+
+	@Test
+	void oneHostListedForTwoProvidersStopsTheServer() {
+		assertThatThrownBy(() -> new SelfHostedGitHosts(List.of("gitlab=git.firma.de", "github=git.firma.de")))
+				.isInstanceOf(IllegalStateException.class)
+				.hasMessageContaining("HINATA_GIT_SELF_HOSTED_HOSTS");
+	}
+
+	@Test
+	void anExactEntryWinsOverAWildcard() {
+		SelfHostedGitHosts hosts = new SelfHostedGitHosts(List.of("gitlab=*.firma.de", "github=ghe.firma.de"));
+
+		assertThat(hosts.providerFor("ghe.firma.de")).contains("github");
+		assertThat(hosts.providerFor("git.firma.de")).contains("gitlab");
+	}
+
+	@Test
+	void aVeryLongHostIsRefusedWithoutAnError() {
+		SelfHostedGitHosts hosts = new SelfHostedGitHosts(List.of("gitlab=*.firma.de"));
+
+		assertThat(hosts.providerFor("a.".repeat(40_000) + "firma.de")).isEmpty();
+	}
+
+	@Test
+	void approvalFollowsTheProviderTheHostIsListedFor() {
+		SelfHostedGitHosts hosts = new SelfHostedGitHosts(List.of("gitlab=git.firma.de"));
+
+		assertThat(hosts.isApproved("gitlab", "git.firma.de")).isTrue();
+		assertThat(hosts.isApproved("github", "git.firma.de")).isFalse();
+		assertThat(hosts.isApproved("gitlab", "other.firma.de")).isFalse();
+		assertThat(hosts.isApproved("github", null)).isTrue();
 	}
 
 	@Test

@@ -235,6 +235,34 @@ class GitServiceConnectManyTest {
 	}
 
 	@Test
+	void connectToken_withoutOwnerAndRepo_isABadRequest() {
+		for (String url : List.of("https://github.com/repo", "github.com", "https://github.com/acme/api/tree/main",
+				"https://gitlab.example.com/app")) {
+			assertThatThrownBy(() -> git.connectToken("p1", List.of(url), "x", lead))
+					.as(url)
+					.isInstanceOf(ApiException.class)
+					.hasMessageContaining("error.git.invalidRepoUrl");
+		}
+		verify(projects, never()).save(any());
+	}
+
+	@Test
+	void connectToken_onAGitLabPageBelowTheRepo_takesTheRepo() {
+		Project saved = git.connectToken("p1", List.of("https://gitlab.example.com/group/app/-/tree/main"),
+				"glpat-x", lead);
+
+		assertThat(saved.getGit().getOwner()).isEqualTo("group");
+		assertThat(saved.getGit().getRepo()).isEqualTo("app");
+	}
+
+	@Test
+	void connectToken_keepsTheWwwOfASelfHostedServer() {
+		assertThatThrownBy(() -> git.connectToken("p1", List.of("https://www.gitlab.example.com/team/api"), "x", lead))
+				.isInstanceOf(ApiException.class)
+				.hasMessageContaining("error.git.hostNotAllowed");
+	}
+
+	@Test
 	void connectToken_onACloudHost_keepsNoApiHost() {
 		Project saved = git.connectToken("p1", List.of("https://github.com/acme/api"), "ghp-x", lead);
 
