@@ -152,61 +152,101 @@ public class GitService {
 		return api.listRepos(provider, token, owner, query);
 	}
 
-	/** Binds the chosen repo to the project, moving the OAuth token onto it. */
-	public Project connect(String projectId, String provider, String owner, String repo, String state, User user) {
+	/** Upper bound for one connect call: each repo costs a webhook round trip at the provider. */
+	static final int MAX_REPOS_PER_CONNECT = 50;
+
+	/**
+	 * Binds the chosen repos of one owner to the project in one go, each with its
+	 * own copy of the OAuth token. Repos that are already connected are skipped,
+	 * so a second run over the same selection only adds what is new; the call
+	 * fails only when nothing at all is left to connect.
+	 */
+	public Project connect(String projectId, String provider, String owner, List<String> repos, String state,
+			User user) {
 		Project project = requireLead(projectId, user);
 		validateProvider(provider);
-		if (isBlank(owner) || isBlank(repo)) {
+		List<String> names = distinctNonBlank(repos);
+		if (isBlank(owner) || names.isEmpty()) {
 			throw ApiException.badRequest("error.git.repoRequired");
 		}
+		requireWithinBatchLimit(names);
 		String token = sessionToken(state, projectId, provider, user);
 		Instant now = Instant.now();
-		Project.Git connection = Project.Git.builder()
-				.id(newRepoId())
-				.provider(provider)
-				.owner(owner.trim())
-				.repo(repo.trim())
-				.defaultBranch("main")
-				.connectedBy(user.getId())
-				.connectedAt(now)
-				.lastSyncAt(now)
-				.method("oauth")
-				.branchTemplate(DEFAULT_TEMPLATE)
-				.automation(defaultAutomation(project))
-				.token(token)
-				.build();
-		addConnection(project, connection);
-		registerWebhook(connection, token);
+		List<Project.Git> added = new java.util.ArrayList<>();
+		for (String repo : names) {
+			if (isConnected(project, provider, owner.trim(), repo)) {
+				continue;
+			}
+			Project.Git connection = Project.Git.builder()
+					.id(newRepoId())
+					.provider(provider)
+					.owner(owner.trim())
+					.repo(repo)
+					.defaultBranch("main")
+					.connectedBy(user.getId())
+					.connectedAt(now)
+					.lastSyncAt(now)
+					.method("oauth")
+					.branchTemplate(DEFAULT_TEMPLATE)
+					.automation(defaultAutomation(project))
+					.token(token)
+					.build();
+			addConnection(project, connection);
+			added.add(connection);
+		}
+		if (added.isEmpty()) {
+			throw ApiException.conflict("error.git.alreadyConnected");
+		}
+		added.forEach(connection -> registerWebhook(connection, token));
 		Project saved = projects.save(project);
 		oauthSessions.deleteById(state);
 		return saved;
 	}
 
-	/** Self-managed fallback — store repo URL + PAT (encrypted, server-side). */
-	public Project connectToken(String projectId, String repoUrl, String token, User user) {
+	/**
+	 * Self-managed fallback: store repo URLs + one PAT (encrypted, server-side).
+	 * One token reaches one host, so every URL must point at the same host.
+	 * Already connected repos are skipped, as in {@link #connect}.
+	 */
+	public Project connectToken(String projectId, List<String> repoUrls, String token, User user) {
 		Project project = requireLead(projectId, user);
-		if (isBlank(repoUrl) || isBlank(token)) {
+		List<String> urls = distinctNonBlank(repoUrls);
+		if (urls.isEmpty() || isBlank(token)) {
 			throw ApiException.badRequest("error.git.tokenRequired");
 		}
-		String provider = detectProvider(repoUrl);
-		String[] ownerRepo = ownerRepoFromUrl(repoUrl, project.getKey());
+		requireWithinBatchLimit(urls);
+		if (urls.stream().map(GitService::hostOf).distinct().count() > 1) {
+			throw ApiException.badRequest("error.git.mixedHosts");
+		}
 		Instant now = Instant.now();
-		Project.Git connection = Project.Git.builder()
-				.id(newRepoId())
-				.provider(provider)
-				.owner(ownerRepo[0])
-				.repo(ownerRepo[1])
-				.defaultBranch("main")
-				.connectedBy(user.getId())
-				.connectedAt(now)
-				.lastSyncAt(now)
-				.method("token")
-				.branchTemplate(DEFAULT_TEMPLATE)
-				.automation(defaultAutomation(project))
-				.token(token)
-				.build();
-		addConnection(project, connection);
-		registerWebhook(connection, token);
+		List<Project.Git> added = new java.util.ArrayList<>();
+		for (String url : urls) {
+			String provider = detectProvider(url);
+			String[] ownerRepo = ownerRepoFromUrl(url, project.getKey());
+			if (isConnected(project, provider, ownerRepo[0], ownerRepo[1])) {
+				continue;
+			}
+			Project.Git connection = Project.Git.builder()
+					.id(newRepoId())
+					.provider(provider)
+					.owner(ownerRepo[0])
+					.repo(ownerRepo[1])
+					.defaultBranch("main")
+					.connectedBy(user.getId())
+					.connectedAt(now)
+					.lastSyncAt(now)
+					.method("token")
+					.branchTemplate(DEFAULT_TEMPLATE)
+					.automation(defaultAutomation(project))
+					.token(token)
+					.build();
+			addConnection(project, connection);
+			added.add(connection);
+		}
+		if (added.isEmpty()) {
+			throw ApiException.conflict("error.git.alreadyConnected");
+		}
+		added.forEach(connection -> registerWebhook(connection, token));
 		return projects.save(project);
 	}
 
@@ -258,11 +298,7 @@ public class GitService {
 
 	/** Adds a connection as the primary (if none yet) or as an additional repo; rejects duplicates. */
 	private void addConnection(Project project, Project.Git connection) {
-		boolean duplicate = project.allRepos().stream().anyMatch(g ->
-				connection.getProvider().equalsIgnoreCase(g.getProvider())
-						&& connection.getOwner().equalsIgnoreCase(g.getOwner())
-						&& connection.getRepo().equalsIgnoreCase(g.getRepo()));
-		if (duplicate) {
+		if (isConnected(project, connection.getProvider(), connection.getOwner(), connection.getRepo())) {
 			throw ApiException.conflict("error.git.alreadyConnected");
 		}
 		if (project.getGit() == null) {
@@ -274,6 +310,43 @@ public class GitService {
 			}
 			project.getExtraRepos().add(connection);
 		}
+	}
+
+	private static boolean isConnected(Project project, String provider, String owner, String repo) {
+		return project.allRepos().stream().anyMatch(g ->
+				provider.equalsIgnoreCase(g.getProvider())
+						&& owner.equalsIgnoreCase(g.getOwner())
+						&& repo.equalsIgnoreCase(g.getRepo()));
+	}
+
+	private static void requireWithinBatchLimit(List<String> items) {
+		if (items.size() > MAX_REPOS_PER_CONNECT) {
+			throw ApiException.badRequest("error.git.tooManyRepos", String.valueOf(MAX_REPOS_PER_CONNECT));
+		}
+	}
+
+	/** Trimmed, blank-free, first-wins de-duplicated (case-insensitive) copy of {@code values}. */
+	private static List<String> distinctNonBlank(List<String> values) {
+		if (values == null) {
+			return List.of();
+		}
+		java.util.Map<String, String> seen = new java.util.LinkedHashMap<>();
+		for (String value : values) {
+			if (!isBlank(value)) {
+				String trimmed = value.trim();
+				seen.putIfAbsent(trimmed.toLowerCase(java.util.Locale.ROOT), trimmed);
+			}
+		}
+		return List.copyOf(seen.values());
+	}
+
+	/** The host part of a repo URL, lower-cased; the whole string when it has no scheme or path. */
+	private static String hostOf(String url) {
+		String withoutScheme = url.replaceAll("^[a-zA-Z][a-zA-Z0-9+.-]*://", "");
+		int slash = withoutScheme.indexOf('/');
+		String host = slash >= 0 ? withoutScheme.substring(0, slash) : withoutScheme;
+		int at = host.lastIndexOf('@');
+		return (at >= 0 ? host.substring(at + 1) : host).toLowerCase(java.util.Locale.ROOT);
 	}
 
 	/** Finds a connection by id; a null/blank id resolves to the primary. */
