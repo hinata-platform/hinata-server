@@ -381,7 +381,8 @@ public class GitWebhookService {
 
 	/** A commit's line stats via the provider API; zeros when unavailable (best-effort). */
 	private GitOAuthClient.CommitStats commitStats(Project.Git repo, String sha) {
-		return api.commitStats(repo.getProvider(), repo.getToken(), repo.getOwner(), repo.getRepo(), sha);
+		return api.commitStats(repo.getProvider(), repo.getApiHost(), repo.getToken(), repo.getOwner(), repo.getRepo(),
+				sha);
 	}
 
 	private static void putPr(GitDevInfo dev, GitDevInfo.PullRequest pr) {

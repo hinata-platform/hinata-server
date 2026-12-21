@@ -64,6 +64,7 @@ public class GitService {
 	private final UserService users;
 	private final AuditService audit;
 	private final Clock clock;
+	private final SelfHostedGitHosts selfHostedHosts;
 	private final SecureRandom random = new SecureRandom();
 
 	// ─────────────────────────── connection (per project) ───────────────────────────
@@ -222,10 +223,17 @@ public class GitService {
 		}
 		// The token goes to this provider's API, so it follows the host alone,
 		// never a word in the path, and is the same for every URL of the batch.
-		String provider = providerForHost(hostOf(urls.get(0)));
-		List<String[]> ownerRepos = urls.stream().map(url -> ownerRepoFromUrl(url, project.getKey())).toList();
+		// A host other than the public services only counts when an operator
+		// approved it, together with the provider it runs.
+		String host = hostOf(urls.get(0));
+		String apiHost = CLOUD_HOSTS.containsValue(host) ? null : host;
+		String provider = apiHost == null
+				? providerForCloudHost(host)
+				: selfHostedHosts.providerFor(apiHost)
+						.orElseThrow(() -> ApiException.badRequest("error.git.hostNotAllowed", apiHost));
+		List<String[]> ownerRepos = urls.stream().map(url -> ownerRepoFromUrl(url, provider)).toList();
 		ownerRepos.forEach(ownerRepo -> {
-			requireSafeName(ownerRepo[0]);
+			requireSafeOwner(provider, ownerRepo[0]);
 			requireSafeName(ownerRepo[1]);
 		});
 		Instant now = Instant.now();
@@ -244,6 +252,7 @@ public class GitService {
 					.connectedAt(now)
 					.lastSyncAt(now)
 					.method("token")
+					.apiHost(apiHost)
 					.branchTemplate(DEFAULT_TEMPLATE)
 					.automation(defaultAutomation(project))
 					.token(token)
@@ -254,15 +263,7 @@ public class GitService {
 		if (added.isEmpty()) {
 			throw ApiException.conflict("error.git.alreadyConnected");
 		}
-		// Webhooks go to the provider's public API. A self-hosted instance is not
-		// behind it, so its token must never be sent there.
-		String host = hostOf(urls.get(0));
-		if (host.equals(CLOUD_HOSTS.get(provider))) {
-			registerWebhooks(added, token);
-		}
-		else {
-			log.info("[git] {} is self-hosted; no webhook is registered for its {} repo(s)", host, added.size());
-		}
+		registerWebhooks(added, token);
 		return projects.save(project);
 	}
 
@@ -280,7 +281,8 @@ public class GitService {
 		if (!isBlank(target.getWebhookId())) {
 			String token = readableToken(target);
 			if (token != null) {
-				api.deleteWebhook(target.getProvider(), token, target.getOwner(), target.getRepo(), target.getWebhookId());
+				api.deleteWebhook(target.getProvider(), target.getApiHost(), token, target.getOwner(), target.getRepo(),
+						target.getWebhookId());
 			}
 			else {
 				log.warn("[git] access token of {}/{} is unreadable, so its webhook stays at the provider; disconnecting anyway",
@@ -531,7 +533,7 @@ public class GitService {
 		// back its optimistic state.
 		if ("MERGED".equals(newState)) {
 			Project.Git repo = repoFor(project, pr);
-			api.mergePr(repo.getProvider(), repo.getToken(),
+			api.mergePr(repo.getProvider(), repo.getApiHost(), repo.getToken(),
 					repo.getOwner(), repo.getRepo(), number);
 		}
 		pr.setState(newState);
@@ -933,7 +935,7 @@ public class GitService {
 		try {
 			String secret = newState();
 			String callback = config.publicApiBase() + "/git/webhooks/" + git.getProvider();
-			String hookId = api.registerWebhook(git.getProvider(), plainToken, git.getOwner(),
+			String hookId = api.registerWebhook(git.getProvider(), git.getApiHost(), plainToken, git.getOwner(),
 					git.getRepo(), callback, secret);
 			git.setWebhookId(hookId);
 			git.setWebhookSecret(secret);
@@ -1024,22 +1026,31 @@ public class GitService {
 		return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
 	}
 
-	/** The provider behind a host (as {@link #hostOf} returns it); GitHub unless the host names another. */
-	private static String providerForHost(String host) {
-		if (host.contains("gitlab")) {
-			return "gitlab";
-		}
-		if (host.contains("bitbucket")) {
-			return "bitbucket";
-		}
-		return "github";
+	/** The provider of one of the {@link #CLOUD_HOSTS}. */
+	private static String providerForCloudHost(String host) {
+		return CLOUD_HOSTS.entrySet().stream()
+				.filter(entry -> entry.getValue().equals(host))
+				.map(java.util.Map.Entry::getKey)
+				.findFirst().orElseThrow();
 	}
 
-	private static String[] ownerRepoFromUrl(String url, String projectKey) {
-		String cleaned = url.replaceAll("^https?://", "").replaceAll("\\.git$", "");
-		String[] parts = cleaned.split("/");
-		String repo = parts.length > 0 ? parts[parts.length - 1] : projectKey.toLowerCase();
-		String owner = parts.length > 2 ? parts[parts.length - 2] : "self-managed";
+	/**
+	 * Owner and repo of a repo URL: the last path segment is the repo, the one
+	 * before it the owner. A GitLab owner is the whole group path before the repo,
+	 * since GitLab nests groups ({@code group/sub/repo}).
+	 */
+	private static String[] ownerRepoFromUrl(String url, String provider) {
+		String path = url.replaceAll("^[a-zA-Z][a-zA-Z0-9+.-]*://", "")
+				.replaceAll("/+$", "")
+				.replaceAll("\\.git$", "");
+		String[] parts = path.split("/");
+		if (parts.length < 3) {
+			throw ApiException.badRequest("error.git.invalidRepo");
+		}
+		String repo = parts[parts.length - 1];
+		String owner = "gitlab".equals(provider)
+				? String.join("/", java.util.Arrays.copyOfRange(parts, 1, parts.length - 1))
+				: parts[parts.length - 2];
 		return new String[] { owner, repo };
 	}
 

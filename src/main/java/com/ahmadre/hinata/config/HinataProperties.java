@@ -172,6 +172,14 @@ public class HinataProperties {
 		private String bitbucketClientSecret = "";
 		/** Public base URL provider webhooks POST to, e.g. {@code https://…/api/v1/webhooks/git}. */
 		private String webhookBaseUrl = "";
+		/**
+		 * Self-hosted Git servers people may connect with an access token
+		 * ({@code HINATA_GIT_SELF_HOSTED_HOSTS}), each as {@code provider=host[:port]}
+		 * with provider {@code gitlab} or {@code github}, or {@code provider=*.domain}
+		 * for the subdomains of one domain. Empty allows none; see
+		 * {@code git.SelfHostedGitHosts}.
+		 */
+		private List<String> selfHostedHosts = List.of();
 	}
 
 	/**

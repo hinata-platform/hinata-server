@@ -261,6 +261,12 @@ public class Project {
 		private String id;
 		/** Provider id: {@code github} | {@code gitlab} | {@code bitbucket}. */
 		private String provider;
+		/**
+		 * Host of a self-hosted server ({@code git.example.org[:port]}) whose API this
+		 * connection talks to; null for the provider's public service. Only hosts an
+		 * operator approved in {@code HINATA_GIT_SELF_HOSTED_HOSTS} are ever stored.
+		 */
+		private String apiHost;
 		/** Org / group / workspace slug that owns the repository. */
 		private String owner;
 		/** Repository / project name. */
