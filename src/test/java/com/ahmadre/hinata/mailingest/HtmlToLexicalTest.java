@@ -359,6 +359,30 @@ class HtmlToLexicalTest {
 	}
 
 	@Test
+	void aPreBlockHoldsItsLinesAsLexical054Does() {
+		JsonNode code = nodes(document("<body><pre>a\n\tb</pre></body>"), "code").getFirst();
+
+		JsonNode children = code.path("children");
+		assertThat(children).hasSize(4);
+		assertThat(children.path(0).path("text").asText()).isEqualTo("a");
+		assertThat(children.path(1).path("type").asText()).isEqualTo("linebreak");
+		assertThat(children.path(2).path("type").asText()).isEqualTo("tab");
+		assertThat(children.path(3).path("text").asText()).isEqualTo("b");
+	}
+
+	@Test
+	void theHolderOfANestedListUsesUpNoNumber() {
+		JsonNode list = nodes(document(
+				"<body><ol><li>eins<ol><li>a</li></ol></li><li>zwei</li></ol></body>"), "list").getFirst();
+
+		JsonNode items = list.path("children");
+		assertThat(items).hasSize(3);
+		assertThat(items.path(0).path("value").asInt()).isEqualTo(1);
+		assertThat(items.path(1).path("value").asInt()).isEqualTo(2);
+		assertThat(items.path(2).path("value").asInt()).isEqualTo(2);
+	}
+
+	@Test
 	void anEmptyBodyIsNoDocument() {
 		assertThatThrownBy(() -> converter.convert("<html><head><style>p{}</style></head><body> </body></html>"))
 				.isInstanceOf(IllegalArgumentException.class);

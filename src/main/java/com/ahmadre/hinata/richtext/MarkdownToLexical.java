@@ -299,10 +299,11 @@ public final class MarkdownToLexical {
 			// A nested list is a sibling item of its own holding only the list —
 			// not a child of the item that introduced it. Putting it inside would
 			// produce a listitem with both text and a list, which is not the shape
-			// @lexical/list writes or normalizes to.
+			// @lexical/list writes or normalizes to. Since Lexical 0.54 that holder
+			// uses up no number: it carries the value of the item after it.
 			for (Node sub = item.getFirstChild(); sub != null; sub = sub.getNext()) {
 				if (sub instanceof ListBlock nested) {
-					items.add(nestedItem(nested, value++, itemIndent, check, depth));
+					items.add(nestedItem(nested, value, itemIndent, check, depth));
 				}
 			}
 		}
@@ -550,12 +551,10 @@ public final class MarkdownToLexical {
 	}
 
 	private ObjectNode code(String content, String language) {
-		ArrayNode children = mapper.createArrayNode();
 		// A code block's content is literal: no inline parsing, no trailing newline
 		// (the fence's own line terminator is not part of the code).
 		String stripped = content.endsWith("\n") ? content.substring(0, content.length() - 1) : content;
-		if (!stripped.isEmpty()) children.add(text(stripped, 0));
-		ObjectNode node = element("code", children, 0);
+		ObjectNode node = element("code", nodes.codeContent(stripped), 0);
 		node.put("language", language.trim().toLowerCase(Locale.ROOT));
 		return node;
 	}

@@ -181,7 +181,12 @@ public final class LexicalToMarkdown {
 
 	private static String code(JsonNode node) {
 		StringBuilder content = new StringBuilder();
-		for (JsonNode child : children(node)) content.append(child.path("text").asText(""));
+		// Lexical 0.54 writes a code block's lines as text runs between linebreak
+		// nodes; older documents hold one text node with the newlines inside.
+		for (JsonNode child : children(node)) {
+			if ("linebreak".equals(child.path("type").asText(""))) content.append('\n');
+			else content.append(child.path("text").asText(""));
+		}
 		// A fence has to be longer than the longest backtick run it encloses.
 		int longest = 0;
 		int run = 0;

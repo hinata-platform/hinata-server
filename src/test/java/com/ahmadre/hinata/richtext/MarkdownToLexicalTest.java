@@ -115,8 +115,33 @@ class MarkdownToLexicalTest {
 
 		assertThat(code.path("type").asText()).isEqualTo("code");
 		assertThat(code.path("language").asText()).isEqualTo("dart");
-		assertThat(code.path("children").path(0).path("text").asText())
-				.isEqualTo("void main() {\n  print(\"hi\");\n}");
+		// Lexical 0.54: one text run per line, a linebreak node between them.
+		JsonNode children = code.path("children");
+		assertThat(children).hasSize(5);
+		assertThat(children.path(0).path("text").asText()).isEqualTo("void main() {");
+		assertThat(children.path(1).path("type").asText()).isEqualTo("linebreak");
+		assertThat(children.path(2).path("text").asText()).isEqualTo("  print(\"hi\");");
+		assertThat(children.path(3).path("type").asText()).isEqualTo("linebreak");
+		assertThat(children.path(4).path("text").asText()).isEqualTo("}");
+	}
+
+	@Test
+	void codeBlockTabsAndEmptyLinesBecomeTheirOwnNodes() {
+		JsonNode children = block("```\na\tb\n\n\tc\n```").path("children");
+
+		assertThat(children).hasSize(7);
+		assertThat(children.path(0).path("text").asText()).isEqualTo("a");
+		assertThat(children.path(1).path("type").asText()).isEqualTo("tab");
+		assertThat(children.path(1).path("text").asText()).isEqualTo("\t");
+		assertThat(children.path(1).path("detail").asInt()).isEqualTo(2);
+		assertThat(children.path(2).path("text").asText()).isEqualTo("b");
+		assertThat(children.path(3).path("type").asText()).isEqualTo("linebreak");
+		assertThat(children.path(4).path("type").asText()).isEqualTo("linebreak");
+		assertThat(children.path(5).path("type").asText()).isEqualTo("tab");
+		assertThat(children.path(6).path("text").asText()).isEqualTo("c");
+		for (JsonNode child : children) {
+			assertThat(child.path("text").asText()).doesNotContain("\n");
+		}
 	}
 
 	@Test
@@ -173,6 +198,20 @@ class MarkdownToLexicalTest {
 		assertThat(nested.path("children").path(0).path("indent").asInt()).isEqualTo(1);
 		assertThat(nested.path("children").path(0).path("children").path(0).path("text").asText())
 				.isEqualTo("innen");
+	}
+
+	@Test
+	void theHolderOfANestedListUsesUpNoNumber() {
+		JsonNode items = block("1. eins\n   1. a\n   2. b\n2. zwei").path("children");
+
+		assertThat(items).hasSize(3);
+		assertThat(items.path(0).path("value").asInt()).isEqualTo(1);
+		assertThat(items.path(1).path("children").path(0).path("type").asText()).isEqualTo("list");
+		assertThat(items.path(1).path("value").asInt()).isEqualTo(2);
+		assertThat(items.path(2).path("value").asInt()).isEqualTo(2);
+		JsonNode nested = items.path(1).path("children").path(0).path("children");
+		assertThat(nested.path(0).path("value").asInt()).isEqualTo(1);
+		assertThat(nested.path(1).path("value").asInt()).isEqualTo(2);
 	}
 
 	@Test
