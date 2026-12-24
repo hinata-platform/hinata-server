@@ -14,7 +14,7 @@ RUN ./gradlew --no-daemon -x test clean bootJar
 # aports 3.24-stable, its test suite included. Alpine has published 1.37.0-r35
 # for x86_64 only so far, the ARM64 package is still r32. Drop this stage and
 # the mount below once Alpine 3.24 ships r35 or later for aarch64.
-FROM docker.io/library/alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS busybox
+FROM docker.io/library/alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS busybox
 RUN apk update && apk upgrade && apk add alpine-sdk && adduser -D -G abuild build
 USER build
 WORKDIR /home/build
